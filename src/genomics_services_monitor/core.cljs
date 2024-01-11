@@ -1,4 +1,4 @@
-(ns genomics-services-monitor.core
+(ns ^:figwheel-hooks genomics-services-monitor.core
   (:require-macros [cljs.core.async.macros :refer [go]])
   (:require [clojure.set]
             [reagent.core :as r] 
@@ -16,16 +16,12 @@
 
 (def refresh-rate-ms 10000)
 
-(def accounts ["analysis" "covid19.analysis"])
+(def accounts ["analysis" "covid19.analysis" "sequence"])
 
-(defn in? 
-  "true if coll contains elem"
-  [coll elem]  
-  (some #(= elem %) coll))
-
-
-(defn load-services []
-  ""
+(defn load-services
+  "Load services from the data directory, and update the db atom with the results.
+   This function is called once on page load, and then every refresh-rate-ms milliseconds."
+  []
   (go
     (while true
       (doseq [account accounts]
@@ -35,17 +31,22 @@
         (<! (timeout refresh-rate-ms)))))
 
 
-(defn get-selected-rows [e]
+(defn get-selected-rows
+  "Given an AG-Grid selectionChanged event e, get the selected rows from the ag-grid table."
+  [e]
   (map #(js->clj (.-data %) :keywordize-keys true)
        (-> e
            .-api
            .getSelectedNodes)))
 
 
-(defn service-selected [e]
+(defn service-selected
+  "Given an AG-Grid selectionChanged event e, get the selected service_id and account
+   from the ag-grid table. Update the db atom with the selected service_id."
+  [e]
   (let [currently-service-id (:service_id (first (get-selected-rows e)))
         currently-selected-service-account (:account (first (get-selected-rows e)))]
-  ))
+    (swap! db assoc :selected-service-id currently-service-id)))
 
 (defn debug-view []
   (let [current-debug (:debug-view @db)
@@ -57,7 +58,9 @@
              (with-out-str (pprint (select-keys @db [:debug-view :selected-run-id])))]]]]))
 
 
-(defn header []
+(defn header
+  "Header component."
+  []
   [:header {:style {:display "grid"
                     :grid-template-columns "repeat(2, 1fr)"
                     :align-items "center"
@@ -70,7 +73,9 @@
     [:img {:src (str "images/bccdc_logo.svg") :height "48px"}]]])
 
 
-(defn services-table []
+(defn services-table
+  "Services table component."
+  []
   (let [services (flatten (vals (:services @db)))
         active-state-style (fn [params] (if (not (= "active" (. params -value))) (clj->js {:backgroundColor "#e6675e"}) (clj->js {:backgroundColor "#6ade8a"})))
         row-data services]
@@ -111,10 +116,26 @@
    #_[debug-view]
    ])
 
-(defn main []
-  (rdom/render [root] (js/document.getElementById "app"))
-  (load-services))
+(defn render
+  "Render the app component inside the 'app' div."
+  []
+  (rdom/render [root] (js/document.getElementById "app")))
 
+
+(defn ^:after-load re-render
+  "Re-render the site when the source code is updated."
+  []
+  ;; The `:after-load` metadata causes this function to be called
+  ;; after figwheel hot-reloads code.
+  ;; This function is called implicitly by its annotation.
+  (render))
+
+
+(defn main
+  "Main entrypoint."
+  []
+  (re-render)
+  (load-services))
 
 (set! (.-onload js/window) main)
 

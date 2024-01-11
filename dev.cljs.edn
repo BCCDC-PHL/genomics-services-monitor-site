@@ -2,4 +2,4 @@
   :auto-bundle :webpack}
 {:main genomics-services-monitor.core
  :preloads [devtools.preload]
- :source-map true}
+ :source-map-timestamp true}
