@@ -10,13 +10,21 @@
             [ag-charts-react :as ag-chart]
             [cljs.pprint :refer [pprint]]))
 
-(defonce db (r/atom {:services {}}))
+(defonce db (r/atom {:services-by-account {}
+                     :logs-by-service-by-account {}}))
 
 (def app-version "v0.1.0")
 
 (def refresh-rate-ms 10000)
 
+(def palette {:red    "#e6675e"
+              :yellow "#f5d76e"
+              :green  "#6ade8a"
+              :grey   "#919191"})
+
+
 (def accounts ["analysis" "covid19.analysis" "sequence"])
+
 
 (defn load-services
   "Load services from the data directory, and update the db atom with the results.
@@ -27,8 +35,19 @@
       (doseq [account accounts]
         (let [response (<! (http/get (str "data/" account "_services.json")))]
           (if (vector? (:body response))
-            (swap! db assoc-in [:services (keyword account)] (:body response)))))
+            (swap! db assoc-in [:services-by-account (keyword account)] (:body response)))))
         (<! (timeout refresh-rate-ms)))))
+
+
+(defn get-service-log
+  "Given a service_id, get the log for that service."
+  [account service-name]
+  (go
+    (let [response (<! (http/get (str "data/logs/" account "/" service-name "_log.json")))]
+      (if (vector? (:body response))
+        (->> (:body response)
+             (map #(js->clj % :keywordize-keys true))
+             (swap! db assoc-in [:logs-by-service-by-account (keyword account) (keyword service-name)]))))))
 
 
 (defn get-selected-rows
@@ -44,18 +63,11 @@
   "Given an AG-Grid selectionChanged event e, get the selected service_id and account
    from the ag-grid table. Update the db atom with the selected service_id."
   [e]
-  (let [currently-service-id (:service_id (first (get-selected-rows e)))
+  (let [currently-service-name (:service_name (first (get-selected-rows e)))
         currently-selected-service-account (:account (first (get-selected-rows e)))]
-    (swap! db assoc :selected-service-id currently-service-id)))
-
-(defn debug-view []
-  (let [current-debug (:debug-view @db)
-        toggle-debug #(swap! db assoc :debug-view (not current-debug))]
-    [:div
-     [:button {:on-click toggle-debug} "Toggle Debug View"]
-     [:div.debug {:style {:background-color "#CDCDCD" :display (if (:debug-view @db) "block" "none")}}
-      [:pre [:code {:style {:font-family "monospace" }}
-             (with-out-str (pprint (select-keys @db [:debug-view :selected-run-id])))]]]]))
+    (swap! db assoc :selected-service-name currently-service-name)
+    (swap! db assoc :selected-service-account currently-selected-service-account)
+    (get-service-log currently-selected-service-account currently-service-name)))
 
 
 (defn header
@@ -76,7 +88,7 @@
 (defn services-table
   "Services table component."
   []
-  (let [services (flatten (vals (:services @db)))
+  (let [services (flatten (vals (:services-by-account @db)))
         active-state-style (fn [params] (if (not (= "active" (. params -value))) (clj->js {:backgroundColor "#e6675e"}) (clj->js {:backgroundColor "#6ade8a"})))
         row-data services]
     [:div {:class "ag-theme-balham"
@@ -98,6 +110,78 @@
       ]]))
 
 
+(defn cell-renderer-level
+  "Render a log-level as a coloured tags to an html string"
+  [params]
+  (let [level (.-value params)
+        color-for-tag {"DEBUG" (get palette :grey)
+                       "INFO" (get palette :green)
+                       "WARNING" (get palette :yellow)
+                       "ERROR" (get palette :red)
+                       "CRITICAL" (get palette :red)}]
+    (str "<span style=\"background-color: " (get color-for-tag level (get palette :grey)) "; padding: 2px; border-radius: 4px; margin-right: 4px\">"level"</span>")))
+
+
+
+(defn logs-table
+  "Logs table component."
+  []
+  (let [test-row-data [
+                       {:timestamp "2021-01-01 00:00:00.000" :level "INFO" :module "module" :function_name "function_name" :event_type "scan_start"}
+                       {:timestamp "2021-01-01 00:00:00.000" :level "INFO" :module "module" :function_name "function_name" :event_type "found_sequencing_run" :message {:sequencing_run_id "test"}}
+                       {:timestamp "2021-01-01 00:00:00.000" :level "ERROR" :module "module" :function_name "function_name"}
+                       {:timestamp "2021-01-01 00:00:00.000" :level "WARNING" :module "module" :function_name "function_name"}
+                       {:timestamp "2021-01-01 00:00:00.000" :level "CRITICAL" :module "module" :function_name "function_name"}
+                       {:timestamp "2021-01-01 00:00:00.000" :level "SOMETHINGELSE" :module "module" :function_name "function_name"}
+                       {:timestamp "2021-01-01 00:00:00.000" :level "INFO" :module "module" :function_name "function_name"}
+                       {:timestamp "2021-01-01 00:00:00.000" :level "INFO" :module "module" :function_name "function_name"}
+                       {:timestamp "2021-01-01 00:00:00.000" :level "INFO" :module "module" :function_name "function_name"}
+                       {:timestamp "2021-01-01 00:00:00.000" :level "INFO" :module "module" :function_name "function_name"}]
+        currently-selected-service-name (keyword (:selected-service-name @db))
+        currently-selected-service-account (keyword (:selected-service-account @db))
+        currently-selected-service-logs (get-in @db [:logs-by-service-by-account currently-selected-service-account currently-selected-service-name])
+        row-data (->> currently-selected-service-logs
+                     (map #(assoc % :event_type (get-in % [:message :event_type] "unknown"))))]
+    [:div {:class "ag-theme-balham"
+           :style {}}
+     [:> ag-grid/AgGridReact
+      {:rowData row-data
+       :pagination false
+       :rowSelection "single"
+       :enableCellTextSelection true
+       :onFirstDataRendered #(-> % .-api .sizeColumnsToFit)
+       }
+      [:> ag-grid/AgGridColumn {:field "timestamp" :headerName "Timestamp" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true :checkboxSelection true :sort "desc" }]
+      [:> ag-grid/AgGridColumn {:field "level" :headerName "Level" :minWidth 120 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true :cellRenderer cell-renderer-level}]
+      [:> ag-grid/AgGridColumn {:field "module" :headerName "Module" :minWidth 120 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true}]
+      [:> ag-grid/AgGridColumn {:field "function_name" :headerName "Function" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true}]
+      [:> ag-grid/AgGridColumn {:field "event_type" :headerName "Event Type" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true}]
+      ]]))
+
+
+(defn clj->json
+  "Convert a Clojure data structure to a JSON string."
+  [ds]
+  (.stringify js/JSON (clj->js ds) nil 2))
+
+
+(defn message-view
+  "Message view component."
+  []
+  (let [message {:event_type "test"
+                 :sequencing_run_id "test"
+                 :library_id "test"
+                 :some_other_info "test"}]
+    [:textarea {:style {:width "100%"
+                        :height "100%"
+                        :overflow-x "scroll"
+                        :overflow-y "scroll"
+                        :font-family "monospace"
+                        :font-size "14px"
+                        :resize "vertical"}
+                :value (clj->json message)}]))
+
+
 (defn root []
   [:div {:style {:display "grid"
                  :grid-template-columns "1fr"
@@ -106,14 +190,30 @@
    [header]
    [:div {:style {:display "grid"
                   :grid-template-columns "1fr"
-                  :grid-template-rows "1fr"
+                  :grid-template-rows "1fr 1fr"
                   :gap "4px"
                   :height "800px"}}
     [:div {:style {:display "grid"
                    :grid-column "1"
-                   :grid-row "1"}}
-     [services-table]]]
-   #_[debug-view]
+                   :grid-row "1"
+                   :overflow "auto"
+                   :resize "vertical"}}
+     [services-table]]
+    [:div {:style {:display "grid"
+                   :grid-column "1"
+                   :grid-row "2"}}
+     [:div {:style {:display "grid"
+                    :grid-template-columns "1fr 1fr"
+                    :grid-gap "4px 4px"}}
+      [:div {:style {:display "grid"
+                     :grid-column "1"
+                     :grid-row "1"}}
+         [logs-table]]
+      [:div {:style {:display "grid"
+                    :grid-column "2"
+                    :grid-row "1"}}
+       [message-view]]]]]
+
    ])
 
 (defn render
