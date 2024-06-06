@@ -26,6 +26,12 @@
 (def accounts ["analysis" "covid19.analysis" "sequence"])
 
 
+(defn clj->json
+  "Convert a Clojure data structure to a JSON string."
+  [ds]
+  (.stringify js/JSON (clj->js ds) nil 2))
+
+
 (defn load-services
   "Load services from the data directory, and update the db atom with the results.
    This function is called once on page load, and then every refresh-rate-ms milliseconds."
@@ -43,11 +49,26 @@
   "Given a service_id, get the log for that service."
   [account service-name]
   (go
-    (let [response (<! (http/get (str "data/logs/" account "/" service-name "_log.json")))]
+    (let [account (name account)
+          service-name (name service-name)
+          response (<! (http/get (str "data/logs/" account "/" service-name "_log.json")))]
       (if (vector? (:body response))
         (->> (:body response)
              (map #(js->clj % :keywordize-keys true))
              (swap! db assoc-in [:logs-by-service-by-account (keyword account) (keyword service-name)]))))))
+
+(defn load-logs
+  "Load logs from the data directory, and update the db atom with the results.
+   This function is called once on page load, and then every refresh-rate-ms milliseconds."
+  []
+  (go
+    (while true
+      (let [accounts (keys (get-in @db [:logs-by-service-by-account]))]
+        (doseq [account accounts]
+          (let [services (keys (get-in @db [:logs-by-service-by-account account]))]
+            (doseq [service-name services]
+              (get-service-log account service-name)))))
+      (<! (timeout refresh-rate-ms)))))
 
 
 (defn get-selected-rows
@@ -122,26 +143,23 @@
     (str "<span style=\"background-color: " (get color-for-tag level (get palette :grey)) "; padding: 2px; border-radius: 4px; margin-right: 4px\">"level"</span>")))
 
 
+(defn log-selected
+  "Given an AG-Grid selectionChanged event e, get the selected log from the ag-grid table.
+   Update the db atom with the selected log."
+  [e]
+  (let [currently-selected-log (first (get-selected-rows e))
+        currently-selected-message (get-in currently-selected-log [:message] {})]
+    (swap! db assoc :current-message currently-selected-message)))
+
 
 (defn logs-table
   "Logs table component."
   []
-  (let [test-row-data [
-                       {:timestamp "2021-01-01 00:00:00.000" :level "INFO" :module "module" :function_name "function_name" :event_type "scan_start"}
-                       {:timestamp "2021-01-01 00:00:00.000" :level "INFO" :module "module" :function_name "function_name" :event_type "found_sequencing_run" :message {:sequencing_run_id "test"}}
-                       {:timestamp "2021-01-01 00:00:00.000" :level "ERROR" :module "module" :function_name "function_name"}
-                       {:timestamp "2021-01-01 00:00:00.000" :level "WARNING" :module "module" :function_name "function_name"}
-                       {:timestamp "2021-01-01 00:00:00.000" :level "CRITICAL" :module "module" :function_name "function_name"}
-                       {:timestamp "2021-01-01 00:00:00.000" :level "SOMETHINGELSE" :module "module" :function_name "function_name"}
-                       {:timestamp "2021-01-01 00:00:00.000" :level "INFO" :module "module" :function_name "function_name"}
-                       {:timestamp "2021-01-01 00:00:00.000" :level "INFO" :module "module" :function_name "function_name"}
-                       {:timestamp "2021-01-01 00:00:00.000" :level "INFO" :module "module" :function_name "function_name"}
-                       {:timestamp "2021-01-01 00:00:00.000" :level "INFO" :module "module" :function_name "function_name"}]
-        currently-selected-service-name (keyword (:selected-service-name @db))
+  (let [currently-selected-service-name (keyword (:selected-service-name @db))
         currently-selected-service-account (keyword (:selected-service-account @db))
         currently-selected-service-logs (get-in @db [:logs-by-service-by-account currently-selected-service-account currently-selected-service-name])
         row-data (->> currently-selected-service-logs
-                     (map #(assoc % :event_type (get-in % [:message :event_type] "unknown"))))]
+                      (map #(assoc % :event_type (get-in % [:message :event_type] "unknown"))))]
     [:div {:class "ag-theme-balham"
            :style {}}
      [:> ag-grid/AgGridReact
@@ -150,36 +168,69 @@
        :rowSelection "single"
        :enableCellTextSelection true
        :onFirstDataRendered #(-> % .-api .sizeColumnsToFit)
+       :onSelectionChanged log-selected
        }
-      [:> ag-grid/AgGridColumn {:field "timestamp" :headerName "Timestamp" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true :checkboxSelection true :sort "desc" }]
-      [:> ag-grid/AgGridColumn {:field "level" :headerName "Level" :minWidth 120 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true :cellRenderer cell-renderer-level}]
-      [:> ag-grid/AgGridColumn {:field "module" :headerName "Module" :minWidth 120 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true}]
-      [:> ag-grid/AgGridColumn {:field "function_name" :headerName "Function" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true}]
-      [:> ag-grid/AgGridColumn {:field "event_type" :headerName "Event Type" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true}]
+      [:> ag-grid/AgGridColumn {:field "timestamp"
+                                :headerName "Timestamp"
+                                :minWidth 180
+                                :resizable true
+                                :filter "agTextColumnFilter"
+                                :floatingFilter true
+                                :sortable true
+                                :checkboxSelection true
+                                :sort "desc" }]
+      [:> ag-grid/AgGridColumn {:field "level"
+                                :headerName "Level"
+                                :minWidth 120
+                                :resizable true
+                                :filter "agTextColumnFilter"
+                                :floatingFilter true
+                                :sortable true
+                                :cellRenderer cell-renderer-level}]
+      [:> ag-grid/AgGridColumn {:field "module"
+                                :headerName "Module"
+                                :minWidth 120
+                                :resizable true
+                                :filter "agTextColumnFilter"
+                                :floatingFilter true
+                                :sortable true}]
+      [:> ag-grid/AgGridColumn {:field "function_name"
+                                :headerName "Function"
+                                :minWidth 180
+                                :resizable true
+                                :filter "agTextColumnFilter"
+                                :floatingFilter true
+                                :sortable true}]
+      [:> ag-grid/AgGridColumn {:field "line_num"
+                                :headerName "Line Number"
+                                :minWidth 96
+                                :resizable true
+                                :filter "agNumberColumnFilter"
+                                :floatingFilter true
+                                :sortable true}]
+      [:> ag-grid/AgGridColumn {:field "event_type"
+                                :headerName "Event Type"
+                                :minWidth 180
+                                :resizable true
+                                :filter "agTextColumnFilter"
+                                :floatingFilter true
+                                :sortable true}]
       ]]))
-
-
-(defn clj->json
-  "Convert a Clojure data structure to a JSON string."
-  [ds]
-  (.stringify js/JSON (clj->js ds) nil 2))
 
 
 (defn message-view
   "Message view component."
-  []
-  (let [message {:event_type "test"
-                 :sequencing_run_id "test"
-                 :library_id "test"
-                 :some_other_info "test"}]
+  [message]
+  (let [formatted-message (clj->json message)]
     [:textarea {:style {:width "100%"
                         :height "100%"
                         :overflow-x "scroll"
                         :overflow-y "scroll"
                         :font-family "monospace"
                         :font-size "14px"
-                        :resize "vertical"}
-                :value (clj->json message)}]))
+                        :resize "vertical"
+                        :spellcheck "false"}
+                :value formatted-message}]))
 
 
 (defn root []
@@ -212,7 +263,7 @@
       [:div {:style {:display "grid"
                     :grid-column "2"
                     :grid-row "1"}}
-       [message-view]]]]]
+       [message-view (get-in @db [:current-message] {})]]]]]
 
    ])
 
@@ -235,7 +286,8 @@
   "Main entrypoint."
   []
   (re-render)
-  (load-services))
+  (load-services)
+  (load-logs))
 
 (set! (.-onload js/window) main)
 
