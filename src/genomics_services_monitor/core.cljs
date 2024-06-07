@@ -1,6 +1,7 @@
 (ns ^:figwheel-hooks genomics-services-monitor.core
   (:require-macros [cljs.core.async.macros :refer [go]])
-  (:require [clojure.set]
+  (:require [clojure.string :as str]
+            [clojure.set]
             [reagent.core :as r] 
             [reagent.dom :as rdom]
             [reagent.dom.server]
@@ -9,6 +10,7 @@
             [ag-grid-react :as ag-grid]
             [ag-charts-react :as ag-chart]
             [cljs.pprint :refer [pprint]]))
+
 
 (defonce db (r/atom {:services-by-account {}
                      :logs-by-service-by-account {}}))
@@ -130,17 +132,68 @@
       [:> ag-grid/AgGridColumn {:field "timestamp_last_active" :headerName "Timestamp Last Active" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true}]
       ]]))
 
+  
+(defn make-colored-tag-html-string
+  "Render a tag as a coloured token to an html string.
+
+   content is the string content of the token.
+   color-by-tag is a map of tag (string) -> color (hex string)
+   default-color is the color to use if the tag is not in color-by-tag,
+   also a hex string.
+
+   Returns an html string."
+  [content color-by-tag default-color]
+  (let [color (get color-by-tag content default-color)
+        content (str content)]
+    (str "<span "
+         "style=\"background-color: " color "; "
+         "padding: 2px; "
+         "border-radius: 4px; "
+         "margin-right: 4px\">"
+         content
+         "</span>")))
+
 
 (defn cell-renderer-level
   "Render a log-level as a coloured tags to an html string"
   [params]
   (let [level (.-value params)
-        color-for-tag {"DEBUG" (get palette :grey)
-                       "INFO" (get palette :green)
-                       "WARNING" (get palette :yellow)
-                       "ERROR" (get palette :red)
+        color-for-tag {"DEBUG"    (get palette :grey)
+                       "INFO"     (get palette :green)
+                       "WARNING"  (get palette :yellow)
+                       "ERROR"    (get palette :red)
                        "CRITICAL" (get palette :red)}]
-    (str "<span style=\"background-color: " (get color-for-tag level (get palette :grey)) "; padding: 2px; border-radius: 4px; margin-right: 4px\">"level"</span>")))
+    (make-colored-tag-html-string level color-for-tag (get palette :grey))))
+    
+
+(defn make-github-url
+  [org-name repo-name branch-name directory-name file-name line-num]
+  (str "<a href=\""
+       "https://github.com/"
+       org-name "/"
+       repo-name "/"
+       "blob/"
+       branch-name "/"
+       directory-name "/"
+       file-name
+       "#L" line-num "\" "
+       "target=\"_blank\">"
+       line-num
+       "</a>"))
+
+
+(defn cell-renderer-line-num
+  "Render a line number as a coloured tags to an html string"
+  [params]
+  (let [line-num (js->clj (.-value params))
+        _ (js/console.log line-num)
+        row-data (js->clj (.-data params) :keywordize-keys true)
+        currently-selected-service-name (:selected-service-name @db)
+        service-name-with-underscores (str/replace currently-selected-service-name #"-" "_")
+        module-filename (str (get-in row-data [:module]) ".py")]
+    (make-github-url
+     "BCCDC-PHL" currently-selected-service-name "main"
+     service-name-with-underscores module-filename line-num)))
 
 
 (defn log-selected
@@ -207,7 +260,8 @@
                                 :resizable true
                                 :filter "agNumberColumnFilter"
                                 :floatingFilter true
-                                :sortable true}]
+                                :sortable true
+                                :cellRenderer cell-renderer-line-num}]
       [:> ag-grid/AgGridColumn {:field "event_type"
                                 :headerName "Event Type"
                                 :minWidth 180
