@@ -22,7 +22,7 @@
   )
 
 
-(def app-version "v0.1.0")
+(def app-version "v0.2.0")
 
 (def refresh-rate-ms 10000)
 
