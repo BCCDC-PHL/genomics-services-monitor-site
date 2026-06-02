@@ -206,7 +206,7 @@
                  service-name-with-underscores "/"
                  module-filename
                  "#L" line-num)]
-    (r/as-element [:a {:href url :target "_blank" :rel "noopener noreferrer"} line-num]))
+    (r/as-element [:a {:href url :target "_blank" :rel "noopener noreferrer"} line-num])))
 
 
 (defn log-selected
