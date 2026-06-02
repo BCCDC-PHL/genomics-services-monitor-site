@@ -1,5 +1,0 @@
-^{:css-dirs ["resources/public/css"]
-  :mode :build-once
-  :auto-bundle :webpack}
-{:main genomics-services-monitor.core
- :optimizations :simple}

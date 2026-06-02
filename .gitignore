@@ -3,7 +3,11 @@
 .calva
 .clj-kondo
 .lsp
+.shadow-cljs
+.portal
 target
 node_modules
+resources/public/js
 resources/public/data
+resources/public/css/ag-*.css
 scripts/copy_data.sh

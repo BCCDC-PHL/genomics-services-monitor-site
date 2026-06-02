@@ -1,21 +1,28 @@
-(ns ^:figwheel-hooks genomics-services-monitor.core
+(ns genomics-services-monitor.core
   (:require-macros [cljs.core.async.macros :refer [go]])
   (:require [clojure.string :as str]
-            [clojure.set]
-            [reagent.core :as r] 
-            [reagent.dom :as rdom]
-            [reagent.dom.server]
+            [reagent.core :as r]
+            [reagent.dom.client :as rdomc]
             [cljs-http.client :as http]
             [cljs.core.async :refer [<! timeout]]
+            [ag-grid-community :refer [ModuleRegistry AllCommunityModule]]
             [ag-grid-react :as ag-grid]
-            [ag-charts-react :as ag-chart]
-            [cljs.pprint :refer [pprint]]))
+            [goog.crypt]
+            [goog.crypt.Md5]))
 
+(def ag-grid-react (r/adapt-react-class ag-grid/AgGridReact))
 
 (defonce db (r/atom {:services-by-account {}
                      :logs-by-service-by-account {}}))
 
-(def app-version "v0.1.0")
+(comment 
+  @db
+  (when (not-empty {})
+    true)
+  )
+
+
+(def app-version "v0.2.0")
 
 (def refresh-rate-ms 10000)
 
@@ -33,6 +40,11 @@
   [ds]
   (.stringify js/JSON (clj->js ds) nil 2))
 
+(defn md5-hash [s]
+  (goog.crypt/byteArrayToHex
+   (let [md5 (goog.crypt.Md5.)]
+     (.update md5 (goog.crypt/stringToUtf8ByteArray s))
+     (.digest md5))))
 
 (defn load-services
   "Load services from the data directory, and update the db atom with the results.
@@ -42,7 +54,7 @@
     (while true
       (doseq [account accounts]
         (let [response (<! (http/get (str "data/" account "_services.json")))]
-          (if (vector? (:body response))
+          (when (vector? (:body response))
             (swap! db assoc-in [:services-by-account (keyword account)] (:body response)))))
         (<! (timeout refresh-rate-ms)))))
 
@@ -54,7 +66,7 @@
     (let [account (name account)
           service-name (name service-name)
           response (<! (http/get (str "data/logs/" account "/" service-name "_log.json")))]
-      (if (vector? (:body response))
+      (when (vector? (:body response))
         (->> (:body response)
              (map #(js->clj % :keywordize-keys true))
              (swap! db assoc-in [:logs-by-service-by-account (keyword account) (keyword service-name)]))))))
@@ -78,19 +90,23 @@
   [e]
   (map #(js->clj (.-data %) :keywordize-keys true)
        (-> e
-           .-api
-           .getSelectedNodes)))
+           .-selectedNodes)))
 
 
 (defn service-selected
   "Given an AG-Grid selectionChanged event e, get the selected service_id and account
    from the ag-grid table. Update the db atom with the selected service_id."
   [e]
-  (let [currently-service-name (:service_name (first (get-selected-rows e)))
-        currently-selected-service-account (:account (first (get-selected-rows e)))]
-    (swap! db assoc :selected-service-name currently-service-name)
-    (swap! db assoc :selected-service-account currently-selected-service-account)
-    (get-service-log currently-selected-service-account currently-service-name)))
+  (when (not= "rowDataChanged" (.-source e))
+    (let [selected-row (first (get-selected-rows e))
+          currently-selected-service-name (:service_name selected-row)
+          currently-selected-service-account (:account selected-row)]
+      (when (and currently-selected-service-name currently-selected-service-account)
+        (swap! db assoc
+               :selected-service-name currently-selected-service-name
+               :selected-service-account currently-selected-service-account
+               :current-message {})
+        (get-service-log currently-selected-service-account currently-selected-service-name)))))
 
 
 (defn header
@@ -108,54 +124,62 @@
     [:img {:src (str "images/bccdc_logo.svg") :height "48px"}]]])
 
 
+(defn active-state-style 
+  [params] 
+  (if (not (= "active" (. params -value))) 
+    (clj->js {:backgroundColor "#e6675e"}) 
+    (clj->js {:backgroundColor "#6ade8a"})))
+
+(def services-table-column-defs
+  [{:field "service_name" :headerName "Service Name" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true  :sortable true }
+   {:field "account" :headerName "Account" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true :sort "asc"}
+   {:field "active_state" :headerName "Service Status" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true :cellStyle active-state-style}
+   {:field "timestamp_started" :headerName "Timestamp Started" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true}
+   {:field "timestamp_checked" :headerName "Timestamp Last Checked" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true}
+   {:field "timestamp_last_active" :headerName "Timestamp Last Active" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true}])
+
 (defn services-table
   "Services table component."
   []
-  (let [services (flatten (vals (:services-by-account @db)))
-        active-state-style (fn [params] (if (not (= "active" (. params -value))) (clj->js {:backgroundColor "#e6675e"}) (clj->js {:backgroundColor "#6ade8a"})))
+  (let [services (flatten (vals @(r/cursor db [:services-by-account])))
+        column-defs-js (clj->js services-table-column-defs)
         row-data services]
     [:div {:class "ag-theme-balham"
            :style {}}
-     [:> ag-grid/AgGridReact
+     [ag-grid-react
       {:rowData row-data
+       :columnDefs column-defs-js
        :pagination false
-       :rowSelection "single"
+       :theme      "legacy"
+       :rowSelection {:mode "singleRow" :checkboxes true}
        :enableCellTextSelection true
+       :getRowId (fn [params] (let [^js data (.-data params)] 
+                                (str (.-account data) ":" (.-service_name data))))
        :onFirstDataRendered #(-> % .-api .sizeColumnsToFit)
-       :onSelectionChanged service-selected
-       }
-      [:> ag-grid/AgGridColumn {:field "service_name" :headerName "Service Name" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true :checkboxSelection true :sortable true :sort "inc"}]
-      [:> ag-grid/AgGridColumn {:field "account" :headerName "Account" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true}]
-      [:> ag-grid/AgGridColumn {:field "active_state" :headerName "Service Status" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true :cellStyle active-state-style}]
-      [:> ag-grid/AgGridColumn {:field "timestamp_started" :headerName "Timestamp Started" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true}]
-      [:> ag-grid/AgGridColumn {:field "timestamp_checked" :headerName "Timestamp Last Checked" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true}]
-      [:> ag-grid/AgGridColumn {:field "timestamp_last_active" :headerName "Timestamp Last Active" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true}]
-      ]]))
+       :onSelectionChanged service-selected}]]))
 
   
-(defn make-colored-tag-html-string
-  "Render a tag as a coloured token to an html string.
+(defn make-colored-tag-html-component
+  "Render a tag as a coloured token to a reagent component.
 
    content is the string content of the token.
    color-by-tag is a map of tag (string) -> color (hex string)
    default-color is the color to use if the tag is not in color-by-tag,
    also a hex string.
 
-   Returns an html string."
+   Returns a reagent component."
   [content color-by-tag default-color]
   (let [color (get color-by-tag content default-color)
         content (str content)]
-    (str "<span "
-         "style=\"background-color: " color "; "
-         "padding: 2px; "
-         "border-radius: 4px; "
-         "margin-right: 4px\">"
-         content
-         "</span>")))
+    [:span {:style {:background-color color
+                     :padding "2px"
+                     :border-radius "4px"
+                     :margin-right "4px"}}
+      content]))
 
 
 (defn cell-renderer-level
-  "Render a log-level as a coloured tags to an html string"
+  "React cell renderer for log level - renders a colored tag."
   [params]
   (let [level (.-value params)
         color-for-tag {"DEBUG"    (get palette :grey)
@@ -163,113 +187,110 @@
                        "WARNING"  (get palette :yellow)
                        "ERROR"    (get palette :red)
                        "CRITICAL" (get palette :red)}]
-    (make-colored-tag-html-string level color-for-tag (get palette :grey))))
-    
-
-(defn make-github-url
-  [org-name repo-name branch-name directory-name file-name line-num]
-  (str "<a href=\""
-       "https://github.com/"
-       org-name "/"
-       repo-name "/"
-       "blob/"
-       branch-name "/"
-       directory-name "/"
-       file-name
-       "#L" line-num "\" "
-       "target=\"_blank\">"
-       line-num
-       "</a>"))
+    (r/as-element (make-colored-tag-html-component level color-for-tag (get palette :grey)))))
 
 
 (defn cell-renderer-line-num
-  "Render a line number as a coloured tags to an html string"
+  "React cell renderer for line number - renders a GitHub link."
   [params]
-  (let [line-num (js->clj (.-value params))
-        _ (js/console.log line-num)
-        row-data (js->clj (.-data params) :keywordize-keys true)
-        currently-selected-service-name (:selected-service-name @db)
+  (let [line-num (.-value params)
+        ^js row-data (.-data params)
+        currently-selected-service-name (get @db :selected-service-name "")
         service-name-with-underscores (str/replace currently-selected-service-name #"-" "_")
-        module-filename (str (get-in row-data [:module]) ".py")]
-    (make-github-url
-     "BCCDC-PHL" currently-selected-service-name "main"
-     service-name-with-underscores module-filename line-num)))
+        module-filename (str (.-module row-data) ".py")
+        url (str "https://github.com/BCCDC-PHL/"
+                 currently-selected-service-name
+                 "/blob/main/"
+                 service-name-with-underscores "/"
+                 module-filename
+                 "#L" line-num)]
+    (r/as-element [:a {:href url :target "_blank" :rel "noopener noreferrer"} line-num])))
 
 
 (defn log-selected
   "Given an AG-Grid selectionChanged event e, get the selected log from the ag-grid table.
    Update the db atom with the selected log."
   [e]
-  (let [currently-selected-log (first (get-selected-rows e))
-        currently-selected-message (get-in currently-selected-log [:message] {})]
-    (swap! db assoc :current-message currently-selected-message)))
+  (when (not= "rowDataChanged" (.-source e))
+    (let [currently-selected-log (first (get-selected-rows e))
+          currently-selected-message (get-in currently-selected-log [:message] {})]
+      (swap! db assoc :current-message currently-selected-message))))
+
+
+(def logs-table-column-defs
+  [{:field "timestamp"
+    :headerName "Timestamp"
+    :minWidth 180
+    :resizable true
+    :filter "agTextColumnFilter"
+    :floatingFilter true
+    :sortable true
+    :sort "desc"}
+   {:field "level"
+    :headerName "Level"
+    :minWidth 120
+    :resizable true
+    :filter "agTextColumnFilter"
+    :floatingFilter true
+    :sortable true
+    :cellRenderer cell-renderer-level}
+   {:field "module"
+    :headerName "Module"
+    :minWidth 120
+    :resizable true
+    :filter "agTextColumnFilter"
+    :floatingFilter true
+    :sortable true}
+  {:field "function_name"
+   :headerName "Function"
+   :minWidth 180
+   :resizable true
+   :filter "agTextColumnFilter"
+   :floatingFilter true
+   :sortable true}
+  {:field "line_num"
+   :headerName "Line Number"
+   :minWidth 96
+   :resizable true
+   :filter "agNumberColumnFilter"
+   :floatingFilter true
+   :sortable true
+   :cellRenderer cell-renderer-line-num}
+  {:field "event_type"
+   :headerName "Event Type"
+   :minWidth 180
+   :resizable true
+   :filter "agTextColumnFilter"
+   :floatingFilter true
+   :sortable true}])
 
 
 (defn logs-table
   "Logs table component."
   []
-  (let [currently-selected-service-name (keyword (:selected-service-name @db))
-        currently-selected-service-account (keyword (:selected-service-account @db))
-        currently-selected-service-logs (get-in @db [:logs-by-service-by-account currently-selected-service-account currently-selected-service-name])
+  (let [column-defs-js (clj->js logs-table-column-defs)
+        currently-selected-service-name (keyword @(r/cursor db [:selected-service-name]))
+        currently-selected-service-account (keyword @(r/cursor db [:selected-service-account]))
+        currently-selected-service-logs @(r/cursor db [:logs-by-service-by-account currently-selected-service-account currently-selected-service-name])
         row-data (->> currently-selected-service-logs
                       (map #(assoc % :event_type (get-in % [:message :event_type] "unknown"))))]
     [:div {:class "ag-theme-balham"
            :style {}}
-     [:> ag-grid/AgGridReact
+     [ag-grid-react
       {:rowData row-data
+       :columnDefs column-defs-js
        :pagination false
-       :rowSelection "single"
+       :theme      "legacy"
+       :rowSelection {:mode "singleRow" :checkboxes true}
        :enableCellTextSelection true
+       :getRowId (fn [params]
+                   (let [^js d (.-data params)
+                         message (.-message d)
+                         message-str (str (js->clj message))
+                         message-md5 (md5-hash message-str)]
+                     (str (.-timestamp d) "-" message-md5)))
        :onFirstDataRendered #(-> % .-api .sizeColumnsToFit)
-       :onSelectionChanged log-selected
-       }
-      [:> ag-grid/AgGridColumn {:field "timestamp"
-                                :headerName "Timestamp"
-                                :minWidth 180
-                                :resizable true
-                                :filter "agTextColumnFilter"
-                                :floatingFilter true
-                                :sortable true
-                                :checkboxSelection true
-                                :sort "desc" }]
-      [:> ag-grid/AgGridColumn {:field "level"
-                                :headerName "Level"
-                                :minWidth 120
-                                :resizable true
-                                :filter "agTextColumnFilter"
-                                :floatingFilter true
-                                :sortable true
-                                :cellRenderer cell-renderer-level}]
-      [:> ag-grid/AgGridColumn {:field "module"
-                                :headerName "Module"
-                                :minWidth 120
-                                :resizable true
-                                :filter "agTextColumnFilter"
-                                :floatingFilter true
-                                :sortable true}]
-      [:> ag-grid/AgGridColumn {:field "function_name"
-                                :headerName "Function"
-                                :minWidth 180
-                                :resizable true
-                                :filter "agTextColumnFilter"
-                                :floatingFilter true
-                                :sortable true}]
-      [:> ag-grid/AgGridColumn {:field "line_num"
-                                :headerName "Line Number"
-                                :minWidth 96
-                                :resizable true
-                                :filter "agNumberColumnFilter"
-                                :floatingFilter true
-                                :sortable true
-                                :cellRenderer cell-renderer-line-num}]
-      [:> ag-grid/AgGridColumn {:field "event_type"
-                                :headerName "Event Type"
-                                :minWidth 180
-                                :resizable true
-                                :filter "agTextColumnFilter"
-                                :floatingFilter true
-                                :sortable true}]
-      ]]))
+       :onSelectionChanged log-selected}]]))
 
 
 (defn message-view
@@ -284,10 +305,11 @@
                         :font-size "14px"
                         :resize "vertical"
                         :spellcheck "false"}
-                :value formatted-message}]))
+                :value formatted-message
+                :read-only true}]))
 
 
-(defn root []
+(defn app []
   [:div {:style {:display "grid"
                  :grid-template-columns "1fr"
                  :grid-gap "4px 4px"
@@ -321,29 +343,28 @@
 
    ])
 
+(defonce root
+  (rdomc/create-root (.getElementById js/document "app")))
+
 (defn render
-  "Render the app component inside the 'app' div."
+  "Render the app into the root app div."
   []
-  (rdom/render [root] (js/document.getElementById "app")))
+  (rdomc/render root [app]))
 
-
-(defn ^:after-load re-render
-  "Re-render the site when the source code is updated."
+(defn ^:dev/after-load re-render
+  "Hot-reload hook called by shadow-cljs after code changes.
+  Re-renders from root so that new component definitions take effect.
+  State is preserved because it lives in `defonce` app state db atom."
   []
-  ;; The `:after-load` metadata causes this function to be called
-  ;; after figwheel hot-reloads code.
-  ;; This function is called implicitly by its annotation.
   (render))
 
-
-(defn main
-  "Main entrypoint."
+(defn ^:export init!
+  "Exported entry point called by shadow-cljs on page load."
   []
-  (re-render)
+  (.registerModules ModuleRegistry #js [AllCommunityModule])
   (load-services)
-  (load-logs))
-
-(set! (.-onload js/window) main)
+  (load-logs)
+  (render))
 
 (comment
 
