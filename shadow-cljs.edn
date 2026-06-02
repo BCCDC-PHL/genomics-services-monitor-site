@@ -1,5 +1,5 @@
 {:deps true
- :dev-http {9502 "resources/public"}
+ :dev-http {9500 "resources/public"}
  :builds {:test {:target :node-test
                  :output-to "target/test/test.js"
                  :ns-regexp "-test$"
