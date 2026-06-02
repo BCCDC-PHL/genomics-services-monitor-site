@@ -17,8 +17,6 @@
 
 (comment 
   @db
-  (when (not-empty {})
-    true)
   )
 
 
@@ -52,6 +50,7 @@
   []
   (go
     (while true
+      (swap! db assoc :current-time-ms (.getTime (js/Date.)))
       (doseq [account accounts]
         (let [response (<! (http/get (str "data/" account "_services.json")))]
           (when (vector? (:body response))
@@ -121,29 +120,114 @@
                   :align-items "center"}}
     [:h1 {:style {:font-family "Arial" :color "#004a87" :margin "0px"}} "Genomics Services Monitor"][:p {:style {:font-family "Arial" :color "grey" :justify-self "start"}} app-version]]
    [:div {:style {:display "grid" :align-self "center" :justify-self "end"}}
-    [:img {:src (str "images/bccdc_logo.svg") :height "48px"}]]])
+    [:img {:src "images/logo.svg" :height "48px"}]]])
 
 
 (defn active-state-style 
-  [params] 
-  (if (not (= "active" (. params -value))) 
-    (clj->js {:backgroundColor "#e6675e"}) 
-    (clj->js {:backgroundColor "#6ade8a"})))
+  [params]
+  (cond (= "active" (. params -value)) 
+        (clj->js {:backgroundColor (palette :green)})
+
+        (= "inactive" (. params -value))
+        (clj->js {:backgroundColor (palette :red)})
+
+        (= "unknown" (. params -value))
+        (clj->js {:backgroundColor (palette :yellow)})
+
+        :else (clj->js {:backgroundColor (palette :grey)})))
+
+(defn parse-timestamp
+  "Parse a timestamp string in 'YYYY-MM-DD HH:mm:ss' format into a js/Date.
+   Interprets the timestamp as local time."
+  [ts-str]
+  (js/Date. (str/replace ts-str #" " "T")))
+
+(defn timestamp-stale?
+  "Returns true if ts-str is more than max-age-seconds behind :current-time-ms in db.
+   Returns nil if current-time-ms is not yet set or ts-str is nil."
+  [ts-str max-age-seconds]
+  (when-let [current-time-ms (:current-time-ms @db)]
+    (when ts-str
+      (let [age-seconds (/ (- current-time-ms (.getTime (parse-timestamp ts-str))) 1000)]
+        (> age-seconds max-age-seconds)))))
+
+(def max-time-since-last-checked-seconds 300)
+
+(defn timestamp-checked-style
+  [params]
+  (if (timestamp-stale? (.-value params) max-time-since-last-checked-seconds)
+    (clj->js {:backgroundColor (palette :red)})
+    (clj->js {})))
+
+(def max-time-since-last-active-seconds 300)
+
+(defn timestamp-last-active-style
+  [params]
+  (if (timestamp-stale? (.-value params) max-time-since-last-active-seconds)
+    (clj->js {:backgroundColor (palette :red)})
+    (clj->js {})))
 
 (def services-table-column-defs
-  [{:field "service_name" :headerName "Service Name" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true  :sortable true }
-   {:field "account" :headerName "Account" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true :sort "asc"}
-   {:field "active_state" :headerName "Service Status" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true :cellStyle active-state-style}
-   {:field "timestamp_started" :headerName "Timestamp Started" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true}
-   {:field "timestamp_checked" :headerName "Timestamp Last Checked" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true}
-   {:field "timestamp_last_active" :headerName "Timestamp Last Active" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true}])
+  [{:field "service_name" 
+    :headerName "Service Name" 
+    :minWidth 180 
+    :resizable true 
+    :filter "agTextColumnFilter" 
+    :floatingFilter true  
+    :sortable true}
+   {:field "account" 
+    :headerName "Account" 
+    :minWidth 180 
+    :resizable true 
+    :filter "agTextColumnFilter" 
+    :floatingFilter true 
+    :sortable true 
+    :sort "asc"}
+   {:field "active_state" 
+    :headerName "Service Status" 
+    :minWidth 180 
+    :resizable true 
+    :filter "agTextColumnFilter" 
+    :floatingFilter true 
+    :sortable true 
+    :cellStyle active-state-style}
+   {:field "timestamp_started" 
+    :headerName "Timestamp Started" 
+    :minWidth 180 
+    :resizable true 
+    :filter "agTextColumnFilter" 
+    :floatingFilter true 
+    :sortable true}
+   {:field "timestamp_checked" 
+    :headerName "Timestamp Last Checked" 
+    :minWidth 180 
+    :resizable true 
+    :filter "agTextColumnFilter" 
+    :floatingFilter true 
+    :sortable true 
+    :cellStyle timestamp-checked-style}
+   {:field "timestamp_last_active" 
+    :headerName "Timestamp Last Active" 
+    :minWidth 180 
+    :resizable true 
+    :filter "agTextColumnFilter" 
+    :floatingFilter true 
+    :sortable true 
+    :cellStyle timestamp-last-active-style}])
+
+(defn resolve-active-state
+  "If timestamp_checked is stale, replace active_state with 'unknown'."
+  [service]
+  (if (timestamp-stale? (:timestamp_checked service) max-time-since-last-checked-seconds)
+    (assoc service :active_state "unknown")
+    service))
 
 (defn services-table
   "Services table component."
   []
   (let [services (flatten (vals @(r/cursor db [:services-by-account])))
         column-defs-js (clj->js services-table-column-defs)
-        row-data services]
+        row-data (map resolve-active-state services)]
     [:div {:class "ag-theme-balham"
            :style {}}
      [ag-grid-react
