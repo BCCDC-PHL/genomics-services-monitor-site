@@ -162,7 +162,7 @@
 
   
 (defn make-colored-tag-html-component
-  "Render a tag as a coloured token to an reagent component.
+  "Render a tag as a coloured token to a reagent component.
 
    content is the string content of the token.
    color-by-tag is a map of tag (string) -> color (hex string)
