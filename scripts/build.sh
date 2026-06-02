@@ -1,4 +1,5 @@
 #!/bin/bash
 
-rm -r target/public/cljs-out/prod/*
-clojure -M:fig:build-prod
+npm run postinstall
+
+npm run release
