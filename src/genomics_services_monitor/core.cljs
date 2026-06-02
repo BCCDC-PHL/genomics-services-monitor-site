@@ -17,6 +17,8 @@
 
 (comment 
   @db
+  (when (not-empty {})
+    true)
   )
 
 
@@ -83,19 +85,25 @@
   [e]
   (map #(js->clj (.-data %) :keywordize-keys true)
        (-> e
-           .-api
-           .getSelectedNodes)))
+           .-selectedNodes)))
 
 
 (defn service-selected
   "Given an AG-Grid selectionChanged event e, get the selected service_id and account
    from the ag-grid table. Update the db atom with the selected service_id."
   [e]
-  (let [currently-service-name (:service_name (first (get-selected-rows e)))
-        currently-selected-service-account (:account (first (get-selected-rows e)))]
-    (swap! db assoc :selected-service-name currently-service-name)
-    (swap! db assoc :selected-service-account currently-selected-service-account)
-    (get-service-log currently-selected-service-account currently-service-name)))
+  (when (not= "rowDataChanged" (.-source e))
+    (let [selected-row (first (get-selected-rows e))
+          currently-selected-service-name (:service_name selected-row)
+          currently-selected-service-account (:account selected-row)]
+      (js/console.log (clj->js e))
+      (js/console.log (clj->js selected-row))
+      (when (and currently-selected-service-name currently-selected-service-account)
+        (swap! db assoc
+               :selected-service-name currently-selected-service-name
+               :selected-service-account currently-selected-service-account
+               :current-message {})
+        (get-service-log currently-selected-service-account currently-selected-service-name)))))
 
 
 (defn header
@@ -130,7 +138,7 @@
 (defn services-table
   "Services table component."
   []
-  (let [services (flatten (vals (:services-by-account @db)))
+  (let [services (flatten (vals @(r/cursor db [:services-by-account])))
         column-defs-js (clj->js services-table-column-defs)
         row-data services]
     [:div {:class "ag-theme-balham"
@@ -142,6 +150,7 @@
        :theme      "legacy"
        :rowSelection {:mode "singleRow" :checkboxes true}
        :enableCellTextSelection true
+       :getRowId (fn [params] (let [^js data (.-data params)] (.-service_id data)))
        :onFirstDataRendered #(-> % .-api .sizeColumnsToFit)
        :onSelectionChanged service-selected}]]))
 
@@ -199,9 +208,8 @@
   "Render a line number as a coloured tags to an html string"
   [params]
   (let [line-num (js->clj (.-value params))
-        _ (js/console.log line-num)
         row-data (js->clj (.-data params) :keywordize-keys true)
-        currently-selected-service-name (:selected-service-name @db)
+        currently-selected-service-name (get @db :selected-service-name "")
         service-name-with-underscores (str/replace currently-selected-service-name #"-" "_")
         module-filename (str (get-in row-data [:module]) ".py")]
     (make-github-url
@@ -213,9 +221,11 @@
   "Given an AG-Grid selectionChanged event e, get the selected log from the ag-grid table.
    Update the db atom with the selected log."
   [e]
-  (let [currently-selected-log (first (get-selected-rows e))
-        currently-selected-message (get-in currently-selected-log [:message] {})]
-    (swap! db assoc :current-message currently-selected-message)))
+  (when (not= "rowDataChanged" (.-source e))
+    (let [currently-selected-log (first (get-selected-rows e))
+          currently-selected-message (get-in currently-selected-log [:message] {})]
+      (when (not-empty currently-selected-message)
+        (swap! db assoc :current-message currently-selected-message)))))
 
 
 (def logs-table-column-defs
@@ -226,7 +236,6 @@
     :filter "agTextColumnFilter"
     :floatingFilter true
     :sortable true
-    :checkboxSelection true
     :sort "desc"}
    {:field "level"
     :headerName "Level"
@@ -271,12 +280,11 @@
   "Logs table component."
   []
   (let [column-defs-js (clj->js logs-table-column-defs)
-        currently-selected-service-name (keyword (:selected-service-name @db))
-        currently-selected-service-account (keyword (:selected-service-account @db))
-        currently-selected-service-logs (get-in @db [:logs-by-service-by-account currently-selected-service-account currently-selected-service-name])
+        currently-selected-service-name (keyword @(r/cursor db [:selected-service-name]))
+        currently-selected-service-account (keyword @(r/cursor db [:selected-service-account]))
+        currently-selected-service-logs @(r/cursor db [:logs-by-service-by-account currently-selected-service-account currently-selected-service-name])
         row-data (->> currently-selected-service-logs
-                      (map #(assoc % :event_type (get-in % [:message :event_type] "unknown"))))
-        ]
+                      (map #(assoc % :event_type (get-in % [:message :event_type] "unknown"))))]
     [:div {:class "ag-theme-balham"
            :style {}}
      [ag-grid-react
@@ -286,6 +294,9 @@
        :theme      "legacy"
        :rowSelection {:mode "singleRow" :checkboxes true}
        :enableCellTextSelection true
+       :getRowId (fn [params]
+                   (let [^js d (.-data params)]
+                     (str (.-timestamp d) "-" (.-module d) "-" (.-line_num d))))
        :onFirstDataRendered #(-> % .-api .sizeColumnsToFit)
        :onSelectionChanged log-selected}]]))
 
