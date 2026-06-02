@@ -216,8 +216,7 @@
   (when (not= "rowDataChanged" (.-source e))
     (let [currently-selected-log (first (get-selected-rows e))
           currently-selected-message (get-in currently-selected-log [:message] {})]
-      (when (not-empty currently-selected-message)
-        (swap! db assoc :current-message currently-selected-message)))))
+      (swap! db assoc :current-message currently-selected-message))))
 
 
 (def logs-table-column-defs
