@@ -148,7 +148,8 @@
        :theme      "legacy"
        :rowSelection {:mode "singleRow" :checkboxes true}
        :enableCellTextSelection true
-       :getRowId (fn [params] (let [^js data (.-data params)] (.-service_id data)))
+       :getRowId (fn [params] (let [^js data (.-data params)] 
+                                (str (.-account data) ":" (.-service_name data))))
        :onFirstDataRendered #(-> % .-api .sizeColumnsToFit)
        :onSelectionChanged service-selected}]]))
 
