@@ -124,10 +124,17 @@
 
 
 (defn active-state-style 
-  [params] 
-  (if (not (= "active" (. params -value))) 
-    (clj->js {:backgroundColor (palette :red)}) 
-    (clj->js {:backgroundColor (palette :green)})))
+  [params]
+  (cond (= "active" (. params -value)) 
+        (clj->js {:backgroundColor (palette :green)})
+
+        (= "inactive" (. params -value))
+        (clj->js {:backgroundColor (palette :red)})
+
+        (= "unknown" (. params -value))
+        (clj->js {:backgroundColor (palette :yellow)})
+
+        :else (clj->js {:backgroundColor (palette :grey)})))
 
 (defn parse-timestamp
   "Parse a timestamp string in 'YYYY-MM-DD HH:mm:ss' format into a js/Date.
@@ -208,12 +215,19 @@
     :sortable true 
     :cellStyle timestamp-last-active-style}])
 
+(defn resolve-active-state
+  "If timestamp_checked is stale, replace active_state with 'unknown'."
+  [service]
+  (if (timestamp-stale? (:timestamp_checked service) max-time-since-last-checked-seconds)
+    (assoc service :active_state "unknown")
+    service))
+
 (defn services-table
   "Services table component."
   []
   (let [services (flatten (vals @(r/cursor db [:services-by-account])))
         column-defs-js (clj->js services-table-column-defs)
-        row-data services]
+        row-data (map resolve-active-state services)]
     [:div {:class "ag-theme-balham"
            :style {}}
      [ag-grid-react
