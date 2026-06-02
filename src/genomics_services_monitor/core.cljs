@@ -120,8 +120,8 @@
     (clj->js {:backgroundColor "#6ade8a"})))
 
 (def services-table-column-defs
-  [{:field "service_name" :headerName "Service Name" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true  :sortable true :sort "inc"}
-   {:field "account" :headerName "Account" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true}
+  [{:field "service_name" :headerName "Service Name" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true  :sortable true }
+   {:field "account" :headerName "Account" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true :sort "asc"}
    {:field "active_state" :headerName "Service Status" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true :cellStyle active-state-style}
    {:field "timestamp_started" :headerName "Timestamp Started" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true}
    {:field "timestamp_checked" :headerName "Timestamp Last Checked" :minWidth 180 :resizable true :filter "agTextColumnFilter" :floatingFilter true :sortable true}
@@ -302,7 +302,8 @@
                         :font-size "14px"
                         :resize "vertical"
                         :spellcheck "false"}
-                :value formatted-message}]))
+                :value formatted-message
+                :read-only true}]))
 
 
 (defn app []
