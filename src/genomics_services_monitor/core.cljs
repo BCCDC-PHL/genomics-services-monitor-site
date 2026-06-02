@@ -1,4 +1,4 @@
-(ns ^:figwheel-hooks genomics-services-monitor.core
+(ns genomics-services-monitor.core
   (:require-macros [cljs.core.async.macros :refer [go]])
   (:require [clojure.string :as str]
             [clojure.set]
@@ -8,7 +8,9 @@
             [cljs-http.client :as http]
             [cljs.core.async :refer [<! timeout]]
             [ag-grid-community :refer [ModuleRegistry AllCommunityModule]]
-            [ag-grid-react :as ag-grid]))
+            [ag-grid-react :as ag-grid]
+            [goog.crypt]
+            [goog.crypt.Md5]))
 
 (def ag-grid-react (r/adapt-react-class ag-grid/AgGridReact))
 
@@ -40,6 +42,11 @@
   [ds]
   (.stringify js/JSON (clj->js ds) nil 2))
 
+(defn md5-hash [s]
+  (goog.crypt/byteArrayToHex
+   (let [md5 (goog.crypt.Md5.)]
+     (.update md5 (goog.crypt/stringToUtf8ByteArray s))
+     (.digest md5))))
 
 (defn load-services
   "Load services from the data directory, and update the db atom with the results.
@@ -280,8 +287,11 @@
        :rowSelection {:mode "singleRow" :checkboxes true}
        :enableCellTextSelection true
        :getRowId (fn [params]
-                   (let [^js d (.-data params)]
-                     (str (.-timestamp d) "-" (.-module d) "-" (.-line_num d))))
+                   (let [^js d (.-data params)
+                         message (.-message d)
+                         message-str (str (js->clj message))
+                         message-md5 (md5-hash message-str)]
+                     (str (.-timestamp d) "-" message-md5)))
        :onFirstDataRendered #(-> % .-api .sizeColumnsToFit)
        :onSelectionChanged log-selected}]]))
 
