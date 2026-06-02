@@ -96,8 +96,6 @@
     (let [selected-row (first (get-selected-rows e))
           currently-selected-service-name (:service_name selected-row)
           currently-selected-service-account (:account selected-row)]
-      (js/console.log (clj->js e))
-      (js/console.log (clj->js selected-row))
       (when (and currently-selected-service-name currently-selected-service-account)
         (swap! db assoc
                :selected-service-name currently-selected-service-name
@@ -155,29 +153,27 @@
        :onSelectionChanged service-selected}]]))
 
   
-(defn make-colored-tag-html-string
-  "Render a tag as a coloured token to an html string.
+(defn make-colored-tag-html-component
+  "Render a tag as a coloured token to an reagent component.
 
    content is the string content of the token.
    color-by-tag is a map of tag (string) -> color (hex string)
    default-color is the color to use if the tag is not in color-by-tag,
    also a hex string.
 
-   Returns an html string."
+   Returns a reagent component."
   [content color-by-tag default-color]
   (let [color (get color-by-tag content default-color)
         content (str content)]
-    (str "<span "
-         "style=\"background-color: " color "; "
-         "padding: 2px; "
-         "border-radius: 4px; "
-         "margin-right: 4px\">"
-         content
-         "</span>")))
+    [:span {:style {:background-color color
+                     :padding "2px"
+                     :border-radius "4px"
+                     :margin-right "4px"}}
+      content]))
 
 
 (defn cell-renderer-level
-  "Render a log-level as a coloured tags to an html string"
+  "React cell renderer for log level - renders a colored tag."
   [params]
   (let [level (.-value params)
         color-for-tag {"DEBUG"    (get palette :grey)
@@ -185,36 +181,24 @@
                        "WARNING"  (get palette :yellow)
                        "ERROR"    (get palette :red)
                        "CRITICAL" (get palette :red)}]
-    (make-colored-tag-html-string level color-for-tag (get palette :grey))))
-    
-
-(defn make-github-url
-  [org-name repo-name branch-name directory-name file-name line-num]
-  (str "<a href=\""
-       "https://github.com/"
-       org-name "/"
-       repo-name "/"
-       "blob/"
-       branch-name "/"
-       directory-name "/"
-       file-name
-       "#L" line-num "\" "
-       "target=\"_blank\">"
-       line-num
-       "</a>"))
+    (r/as-element (make-colored-tag-html-component level color-for-tag (get palette :grey)))))
 
 
 (defn cell-renderer-line-num
-  "Render a line number as a coloured tags to an html string"
+  "React cell renderer for line number - renders a GitHub link."
   [params]
-  (let [line-num (js->clj (.-value params))
-        row-data (js->clj (.-data params) :keywordize-keys true)
+  (let [line-num (.-value params)
+        ^js row-data (.-data params)
         currently-selected-service-name (get @db :selected-service-name "")
         service-name-with-underscores (str/replace currently-selected-service-name #"-" "_")
-        module-filename (str (get-in row-data [:module]) ".py")]
-    (make-github-url
-     "BCCDC-PHL" currently-selected-service-name "main"
-     service-name-with-underscores module-filename line-num)))
+        module-filename (str (.-module row-data) ".py")
+        url (str "https://github.com/BCCDC-PHL/"
+                 currently-selected-service-name
+                 "/blob/main/"
+                 service-name-with-underscores "/"
+                 module-filename
+                 "#L" line-num)]
+    (r/as-element [:a {:href url :target "_blank"} line-num])))
 
 
 (defn log-selected
