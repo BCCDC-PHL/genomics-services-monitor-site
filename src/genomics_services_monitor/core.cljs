@@ -1,10 +1,8 @@
 (ns genomics-services-monitor.core
   (:require-macros [cljs.core.async.macros :refer [go]])
   (:require [clojure.string :as str]
-            [clojure.set]
             [reagent.core :as r]
             [reagent.dom.client :as rdomc]
-            [reagent.dom.server]
             [cljs-http.client :as http]
             [cljs.core.async :refer [<! timeout]]
             [ag-grid-community :refer [ModuleRegistry AllCommunityModule]]
