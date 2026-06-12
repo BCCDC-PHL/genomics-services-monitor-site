@@ -45,9 +45,13 @@
   (js/Promise. (fn [resolve] (js/setTimeout resolve ms))))
 
 (defn ^:async fetch-json [url]
-  (let [response (await (js/fetch url))]
-    (when (.-ok response)
-      (js->clj (await (.json response)) :keywordize-keys true))))
+  (try
+    (let [response (await (js/fetch url))]
+      (when (.-ok response)
+        (js->clj (await (.json response)) :keywordize-keys true)))
+    (catch :default e
+      (js/console.error "fetch-json failed:" url e)
+      nil)))
 
 (defn ^:async load-services
   "Load services from the data directory, and update the db atom with the results.
