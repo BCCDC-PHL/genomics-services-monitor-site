@@ -1,10 +1,7 @@
 (ns genomics-services-monitor.core
-  (:require-macros [cljs.core.async.macros :refer [go]])
   (:require [clojure.string :as str]
             [reagent.core :as r]
             [reagent.dom.client :as rdomc]
-            [cljs-http.client :as http]
-            [cljs.core.async :refer [<! timeout]]
             [ag-grid-community :refer [ModuleRegistry AllCommunityModule]]
             [ag-grid-react :as ag-grid]
             [goog.crypt]
@@ -20,7 +17,7 @@
   )
 
 
-(def app-version "v0.2.0")
+(def app-version "v0.3.0")
 
 (def refresh-rate-ms 10000)
 
@@ -44,44 +41,51 @@
      (.update md5 (goog.crypt/stringToUtf8ByteArray s))
      (.digest md5))))
 
-(defn load-services
+(defn sleep [ms]
+  (js/Promise. (fn [resolve] (js/setTimeout resolve ms))))
+
+(defn ^:async fetch-json [url]
+  (try
+    (let [response (await (js/fetch url))]
+      (when (.-ok response)
+        (js->clj (await (.json response)) :keywordize-keys true)))
+    (catch :default e
+      (js/console.error "fetch-json failed:" url e)
+      nil)))
+
+(defn ^:async load-services
   "Load services from the data directory, and update the db atom with the results.
    This function is called once on page load, and then every refresh-rate-ms milliseconds."
   []
-  (go
-    (while true
-      (swap! db assoc :current-time-ms (.getTime (js/Date.)))
-      (doseq [account accounts]
-        (let [response (<! (http/get (str "data/" account "_services.json")))]
-          (when (vector? (:body response))
-            (swap! db assoc-in [:services-by-account (keyword account)] (:body response)))))
-        (<! (timeout refresh-rate-ms)))))
+  (while true
+    (swap! db assoc :current-time-ms (.getTime (js/Date.)))
+    (doseq [account accounts]
+      (let [data (await (fetch-json (str "data/" account "_services.json")))]
+        (when (vector? data)
+          (swap! db assoc-in [:services-by-account (keyword account)] data))))
+    (await (sleep refresh-rate-ms))))
 
 
-(defn get-service-log
+(defn ^:async get-service-log
   "Given a service_id, get the log for that service."
   [account service-name]
-  (go
-    (let [account (name account)
-          service-name (name service-name)
-          response (<! (http/get (str "data/logs/" account "/" service-name "_log.json")))]
-      (when (vector? (:body response))
-        (->> (:body response)
-             (map #(js->clj % :keywordize-keys true))
-             (swap! db assoc-in [:logs-by-service-by-account (keyword account) (keyword service-name)]))))))
+  (let [account (name account)
+        service-name (name service-name)
+        data (await (fetch-json (str "data/logs/" account "/" service-name "_log.json")))]
+    (when (vector? data)
+      (swap! db assoc-in [:logs-by-service-by-account (keyword account) (keyword service-name)] data))))
 
-(defn load-logs
+(defn ^:async load-logs
   "Load logs from the data directory, and update the db atom with the results.
    This function is called once on page load, and then every refresh-rate-ms milliseconds."
   []
-  (go
-    (while true
-      (let [accounts (keys (get-in @db [:logs-by-service-by-account]))]
-        (doseq [account accounts]
-          (let [services (keys (get-in @db [:logs-by-service-by-account account]))]
-            (doseq [service-name services]
-              (get-service-log account service-name)))))
-      (<! (timeout refresh-rate-ms)))))
+  (while true
+    (let [accounts (keys (get-in @db [:logs-by-service-by-account]))]
+      (doseq [account accounts]
+        (let [services (keys (get-in @db [:logs-by-service-by-account account]))]
+          (doseq [service-name services]
+            (await (get-service-log account service-name)))))
+    (await (sleep refresh-rate-ms)))))
 
 
 (defn get-selected-rows

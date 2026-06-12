@@ -3,8 +3,6 @@
 
  :deps
  {org.clojure/clojurescript {:mvn/version "1.12.145"}
-  org.clojure/core.async {:mvn/version "1.6.681"}
-  cljs-http/cljs-http {:mvn/version "0.1.48"}
   reagent/reagent {:mvn/version "2.0.1"
                    :exclusion [cljsjs/react cljsjs/react-dom]}}
 
