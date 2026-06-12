@@ -84,7 +84,7 @@
       (doseq [account accounts]
         (let [services (keys (get-in @db [:logs-by-service-by-account account]))]
           (doseq [service-name services]
-            (get-service-log account service-name)))))
+            (await (get-service-log account service-name)))))
     (await (sleep refresh-rate-ms))))
 
 
