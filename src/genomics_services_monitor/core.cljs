@@ -7,19 +7,22 @@
             [goog.crypt]
             [goog.crypt.Md5]))
 
-(def ag-grid-react (r/adapt-react-class ag-grid/AgGridReact))
 
-(defonce db (r/atom {:services-by-account {}
+(defonce db (r/atom {:refresh-rate-ms 10000
+                     :max-time-since-last-checked-seconds 300
+                     :max-time-since-last-active-seconds 300
+                     :current-time-ms (.getTime (js/Date.))
+                     :accounts []
+                     :services-by-account {}
                      :logs-by-service-by-account {}}))
 
 (comment 
   @db
+  (tap> @db)
   )
 
 
 (def app-version "v0.3.0")
-
-(def refresh-rate-ms 10000)
 
 (def palette {:red    "#e6675e"
               :yellow "#f5d76e"
@@ -27,8 +30,9 @@
               :grey   "#919191"})
 
 
-(def accounts ["analysis" "covid19.analysis" "sequence"])
-
+;;
+;; Helper Functions
+;;
 
 (defn clj->json
   "Convert a Clojure data structure to a JSON string."
@@ -53,17 +57,32 @@
       (js/console.error "fetch-json failed:" url e)
       nil)))
 
+(defn ^:async load-config
+  "Load configuration from data/config.json and update the db atom."
+  []
+  (when-let [config (await (fetch-json "data/config.json"))]
+    (when-let [accounts (:accounts config)]
+      (swap! db assoc :accounts accounts))
+    (when-let [refresh-rate (:refresh_rate_ms config)]
+      (swap! db assoc :refresh-rate-ms refresh-rate))
+    (when-let [max-checked (:max_time_since_last_checked_seconds config)]
+      (swap! db assoc :max-time-since-last-checked-seconds max-checked))
+    (when-let [max-active (:max_time_since_last_active_seconds config)]
+      (swap! db assoc :max-time-since-last-active-seconds max-active))))
+
 (defn ^:async load-services
   "Load services from the data directory, and update the db atom with the results.
    This function is called once on page load, and then every refresh-rate-ms milliseconds."
   []
   (while true
     (swap! db assoc :current-time-ms (.getTime (js/Date.)))
-    (doseq [account accounts]
-      (let [data (await (fetch-json (str "data/" account "_services.json")))]
-        (when (vector? data)
-          (swap! db assoc-in [:services-by-account (keyword account)] data))))
-    (await (sleep refresh-rate-ms))))
+    (let [accounts (:accounts @db)
+          refresh-rate-ms (:refresh-rate-ms @db)]
+      (doseq [account accounts]
+        (let [data (await (fetch-json (str "data/" account "_services.json")))]
+          (when (vector? data)
+            (swap! db assoc-in [:services-by-account (keyword account)] data))))
+      (await (sleep refresh-rate-ms)))))
 
 
 (defn ^:async get-service-log
@@ -80,7 +99,8 @@
    This function is called once on page load, and then every refresh-rate-ms milliseconds."
   []
   (while true
-    (let [accounts (keys (get-in @db [:logs-by-service-by-account]))]
+    (let [accounts (keys (get-in @db [:logs-by-service-by-account]))
+          refresh-rate-ms (:refresh-rate-ms @db)]
       (doseq [account accounts]
         (let [services (keys (get-in @db [:logs-by-service-by-account account]))]
           (doseq [service-name services]
@@ -111,6 +131,11 @@
                :current-message {})
         (get-service-log currently-selected-service-account currently-selected-service-name)))))
 
+;;
+;; UI Code
+;;
+
+(def ag-grid-react (r/adapt-react-class ag-grid/AgGridReact))
 
 (defn header
   "Header component."
@@ -155,19 +180,15 @@
       (let [age-seconds (/ (- current-time-ms (.getTime (parse-timestamp ts-str))) 1000)]
         (> age-seconds max-age-seconds)))))
 
-(def max-time-since-last-checked-seconds 300)
-
 (defn timestamp-checked-style
   [params]
-  (if (timestamp-stale? (.-value params) max-time-since-last-checked-seconds)
+  (if (timestamp-stale? (.-value params) (:max-time-since-last-checked-seconds @db))
     (clj->js {:backgroundColor (palette :red)})
     (clj->js {})))
 
-(def max-time-since-last-active-seconds 300)
-
 (defn timestamp-last-active-style
   [params]
-  (if (timestamp-stale? (.-value params) max-time-since-last-active-seconds)
+  (if (timestamp-stale? (.-value params) (:max-time-since-last-active-seconds @db))
     (clj->js {:backgroundColor (palette :red)})
     (clj->js {})))
 
@@ -222,7 +243,7 @@
 (defn resolve-active-state
   "If timestamp_checked is stale, replace active_state with 'unknown'."
   [service]
-  (if (timestamp-stale? (:timestamp_checked service) max-time-since-last-checked-seconds)
+  (if (timestamp-stale? (:timestamp_checked service) (:max-time-since-last-checked-seconds @db))
     (assoc service :active_state "unknown")
     service))
 
@@ -446,10 +467,11 @@
   []
   (render))
 
-(defn ^:export init!
+(defn ^:async ^:export init!
   "Exported entry point called by shadow-cljs on page load."
   []
   (.registerModules ModuleRegistry #js [AllCommunityModule])
+  (await (load-config))
   (load-services)
   (load-logs)
   (render))
