@@ -58,17 +58,20 @@
       nil)))
 
 (defn ^:async load-config
-  "Load configuration from data/config.json and update the db atom."
+  "Load configuration from data/config.json (falling back to data/config_template.json) and update the db atom."
   []
-  (when-let [config (await (fetch-json "data/config.json"))]
-    (when-let [accounts (:accounts config)]
-      (swap! db assoc :accounts accounts))
-    (when-let [refresh-rate (:refresh_rate_ms config)]
-      (swap! db assoc :refresh-rate-ms refresh-rate))
-    (when-let [max-checked (:max_time_since_last_checked_seconds config)]
-      (swap! db assoc :max-time-since-last-checked-seconds max-checked))
-    (when-let [max-active (:max_time_since_last_active_seconds config)]
-      (swap! db assoc :max-time-since-last-active-seconds max-active))))
+  (when-let [config (or (await (fetch-json "data/config.json"))
+                        (await (fetch-json "data/config_template.json")))]
+    (let [{:keys [accounts
+                  refresh_rate_ms
+                  max_time_since_last_checked_seconds
+                  max_time_since_last_active_seconds]} config]
+      (swap! db (fn [state]
+                  (cond-> state
+                    accounts (assoc :accounts accounts)
+                    refresh_rate_ms (assoc :refresh-rate-ms refresh_rate_ms)
+                    max_time_since_last_checked_seconds (assoc :max-time-since-last-checked-seconds max_time_since_last_checked_seconds)
+                    max_time_since_last_active_seconds (assoc :max-time-since-last-active-seconds max_time_since_last_active_seconds))))))
 
 (defn ^:async load-services
   "Load services from the data directory, and update the db atom with the results.
