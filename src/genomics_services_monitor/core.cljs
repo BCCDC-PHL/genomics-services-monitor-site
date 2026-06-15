@@ -105,7 +105,7 @@
         (let [services (keys (get-in @db [:logs-by-service-by-account account]))]
           (doseq [service-name services]
             (await (get-service-log account service-name)))))
-    (await (sleep refresh-rate-ms)))))
+      (await (sleep refresh-rate-ms)))))
 
 
 (defn get-selected-rows
