@@ -20,7 +20,7 @@
                             :services-by-account {}
                             :logs-by-service-by-account {}})))
 
-(def app-version "v0.5.0")
+(def app-version "v0.4.0")
 
 (def config-url "data/config.json")
 
