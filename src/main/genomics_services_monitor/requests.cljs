@@ -100,6 +100,30 @@
               (merge result))
     (not= :error (:status result)) (dissoc :dismissed?)))
 
+(defonce local-source
+  ;; When set (by the demo build), a function of a URL that returns
+  ;; {:status 200 :body data} or {:status 404}, used in place of fetching.
+  (atom nil))
+
+(defn ^:async get-json
+  "GET `url` and parse it as JSON. Returns {:http (see http-result)
+  :body data}, with :body only when the request succeeded. Throws on
+  network and parsing errors."
+  [url optional?]
+  (if-let [source @local-source]
+    (let [{:keys [status body]} (source url)]
+      {:http (http-result status "application/json" optional?)
+       :body body})
+    (let [^js response (await (js/fetch url #js {:signal (js/AbortSignal.timeout timeout-ms)
+                                                 :cache "no-cache"}))
+          http (http-result (.-status response)
+                            (.. response -headers (get "Content-Type"))
+                            optional?)]
+      (if (= :ok (:status http))
+        {:http http
+         :body (js->clj (await (.json response)) :keywordize-keys true)}
+        {:http http}))))
+
 (defn ^:async fetch-json!
   "GET `url`, parse it as JSON (keywordizing keys) and call `on-success`
   with the result. Progress and any failure are recorded in `db` under
@@ -117,17 +141,12 @@
          (assoc opts :retry #(fetch-json! db url opts)))
   (let [result
         (try
-          (let [^js response (await (js/fetch url #js {:signal (js/AbortSignal.timeout timeout-ms)
-                                                       :cache "no-cache"}))
-                http (http-result (.-status response)
-                                  (.. response -headers (get "Content-Type"))
-                                  optional?)]
+          (let [{:keys [http body]} (await (get-json url optional?))]
             (if (not= :ok (:status http))
               http
-              (let [body (js->clj (await (.json response)) :keywordize-keys true)]
-                (or (check-body body valid?)
-                    (do (when on-success (on-success body))
-                        {:status :ok :fetched-at (js/Date.now)})))))
+              (or (check-body body valid?)
+                  (do (when on-success (on-success body))
+                      {:status :ok :fetched-at (js/Date.now)}))))
           (catch :default e
             {:status :error :message (exception-message e) :exception e}))
         previous-status (get-in @db [:requests url :status])]

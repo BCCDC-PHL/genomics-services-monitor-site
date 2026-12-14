@@ -13,4 +13,12 @@
                 :asset-path "/js"
                 :modules {:main {:init-fn genomics-services-monitor.core/init!}}
                 :build-hooks [(shadow.cljs.build-report/hook {:output-to "build-reports/report.html"})]
-                :release {:compiler-options {:optimizations :simple}}}}}
+                :release {:compiler-options {:optimizations :simple}}}
+          ;; The public demo (GitHub Pages): the same app, generating its data
+          ;; in the browser. scripts/build-demo.sh assembles it in target/demo.
+          :demo {:target :browser
+                 :output-dir "target/demo/js"
+                 :asset-path "js"
+                 :modules {:main {:init-fn genomics-services-monitor.core/init!}}
+                 :closure-defines {genomics-services-monitor.demo/ENABLED true}
+                 :release {:compiler-options {:optimizations :simple}}}}}
