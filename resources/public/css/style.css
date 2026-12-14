@@ -194,6 +194,18 @@ html, body, #app {
   cursor: help;
 }
 
+/* CPU and memory from a check that's out of date */
+.stale-metric {
+  color: #999;
+  font-style: italic;
+}
+
+/* Services that systemd has had to restart */
+.restarted {
+  color: #8a5a00;
+  font-weight: bold;
+}
+
 /* Log levels and message */
 
 .colored-tag {
