@@ -10,6 +10,7 @@
      :message     \"File not found (HTTP 404)\" ; set when :status is :error
      :optional?   true                        ; a 404 is expected, not an error
      :tags        {:kind :services :account \"X\"} ; for filtering
+     :fetched-at  1765700000000               ; when it last succeeded (ms), kept on failure
      :retry       (fn [] ...)}                ; re-runs the same request
 
   `:missing` is an optional file that wasn't there. It isn't shown as an
@@ -126,7 +127,7 @@
               (let [body (js->clj (await (.json response)) :keywordize-keys true)]
                 (or (check-body body valid?)
                     (do (when on-success (on-success body))
-                        {:status :ok})))))
+                        {:status :ok :fetched-at (js/Date.now)})))))
           (catch :default e
             {:status :error :message (exception-message e) :exception e}))
         previous-status (get-in @db [:requests url :status])]

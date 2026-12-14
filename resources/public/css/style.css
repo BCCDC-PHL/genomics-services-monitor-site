@@ -56,6 +56,29 @@ html, body, #app {
   color: grey;
 }
 
+.app-header-right {
+  display: flex;
+  align-items: center;
+  gap: 1.5em;
+}
+
+/* "Site updated 5 s ago", "Collector last ran 40 s ago" */
+.data-freshness {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 13px;
+  color: grey;
+  cursor: default;
+}
+
+.data-freshness .stale {
+  color: #8a5a00;
+  background-color: var(--stale-color, #fbe6b3);
+  padding: 0 4px;
+  border-radius: 3px;
+}
+
 .app-body {
   flex: 1 1 auto;
   /* Without this a flex child won't shrink below its content's height,
@@ -160,13 +183,32 @@ html, body, #app {
   margin-right: 4px;
 }
 
-.message-view {
+/* The selected log entry: message, then any extra fields. */
+.log-entry-view {
   box-sizing: border-box;
-  width: 100%;
   height: 100%;
-  margin: 0;
-  resize: none;
   overflow: auto;
-  font-family: monospace;
-  font-size: 14px;
+  padding: 4px 8px;
+  border: 1px solid #babfc7;
+  font-family: Arial, sans-serif;
+}
+
+.log-entry-view h3 {
+  margin: 8px 0 2px;
+  font-size: 12px;
+  color: grey;
+}
+
+.log-entry-view pre {
+  margin: 0;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.log-entry-empty {
+  color: #555;
+  font-size: 12px;
+  text-align: center;
+  margin-top: 2em;
 }

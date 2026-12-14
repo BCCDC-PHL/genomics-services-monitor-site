@@ -13,6 +13,15 @@ The 'Node Package Manager' ([NPM](https://www.npmjs.com/)) is required for insta
 
 After cloning this repository, run `npm install` from the top-level of the repo to install the JavaScript dependencies into the `node_modules` directory.
 
+### Seed Data
+The site reads its data from `resources/public/data`, which isn't checked in. To fill it with mock services and logs for development, run (with [babashka](https://babashka.org/) installed):
+
+```
+npm run dev:data
+```
+
+This writes `config.json`, a services file per account and a log per service, then keeps them up to date every 10 seconds the way the real collector does (timestamps are relative to now, so data written once turns stale after 5 minutes). Run `bb scripts/generate-dev-data.clj` to write the data once, or add `--errors` to include files that fail to load.
+
 ### Emacs - CIDER
 [CIDER](https://cider.mx/) is a clojure(script) development environment for [Emacs](https://www.gnu.org/software/emacs/). To install CIDER, first add the [MELPA](https://melpa.org/#/getting-started) package archive to your Emacs installation. Then install CIDER as follows:
 

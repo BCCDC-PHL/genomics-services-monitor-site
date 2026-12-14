@@ -185,12 +185,34 @@
   (let [{:keys [selected-service-account selected-service-name]} db-state]
     (get-in db-state [:logs-by-service-by-account selected-service-account selected-service-name])))
 
+(defn event-type
+  "A log entry's event type. Plain-string messages have none."
+  [{:keys [message]}]
+  (when (map? message)
+    (get message :event_type "unknown")))
+
+(def standard-log-fields
+  "Fields every log entry has, shown as columns (or as the message)."
+  #{:timestamp :level :module :function_name :line_num :message})
+
+(defn extra-fields
+  "A log entry's fields beyond the standard ones, e.g. an exception
+  traceback or values passed with logging's extra=, sorted by name."
+  [entry]
+  (sort-by key (apply dissoc entry standard-log-fields)))
+
+(defn selected-log-entry
+  "The selected log entry, as it appears in the log file, or nil."
+  [db-state]
+  (when-let [row-id (:selected-log-row-id db-state)]
+    (some #(when (= row-id (log-row-id %)) %) (selected-service-log db-state))))
+
 (defn logs-row-data [db-state]
   (let [service-name (:selected-service-name db-state)]
     (map (fn [entry]
            (assoc entry
                   :row_id (log-row-id entry)
-                  :event_type (get-in entry [:message :event_type] "unknown")
+                  :event_type (event-type entry)
                   :source_url (source-url service-name (:module entry) (:line_num entry))))
          (selected-service-log db-state))))
 
@@ -245,7 +267,7 @@
         (swap! db assoc
                :selected-service-name service_name
                :selected-service-account account
-               :current-message {})
+               :selected-log-row-id nil)
         (load-service-log account service_name)))))
 
 (defn restore-service-selection
@@ -263,8 +285,39 @@
   "Selection handler for the logs table: show the selected entry's message."
   [^js e]
   (when (not= "rowDataChanged" (.-source e))
-    (let [entry (first (c/selected-rows e))]
-      (swap! db assoc :current-message (get entry :message {})))))
+    (swap! db assoc :selected-log-row-id (:row_id (first (c/selected-rows e))))))
+
+;;
+;; Freshness
+;;
+
+(defn collector-ran-ms
+  "When the collector last ran for an account, in ms: the latest
+  timestamp_checked in its services file, or nil if there's none."
+  [services]
+  (let [times (keep #(when-let [ts (:timestamp_checked %)]
+                       (let [ms (.getTime (parse-timestamp ts))]
+                         (when-not (js/isNaN ms) ms)))
+                    services)]
+    (when (seq times) (apply max times))))
+
+(defn data-freshness
+  "Props for components/data-freshness. Each time is the oldest across
+  the configured accounts, since the page is only as fresh as its
+  stalest part."
+  [db-state]
+  (let [accounts (:accounts db-state)
+        fetched (map #(get-in db-state [:requests (services-url %) :fetched-at]) accounts)
+        collector-by-account (into {} (for [a accounts]
+                                        [a (collector-ran-ms (get-in db-state [:services-by-account a]))]))
+        oldest (fn [xs] (when (and (seq xs) (every? some? xs)) (apply min xs)))]
+    {:fetched-ms (oldest fetched)
+     :collector-ms (oldest (vals collector-by-account))
+     :collector-by-account collector-by-account
+     ;; A couple of missed polls is fine; more means the site has lost
+     ;; touch with the server.
+     :max-fetch-age-ms (* 3 (:refresh-rate-ms db-state))
+     :max-collector-age-ms (* 1000 (:max-time-since-last-checked-seconds db-state))}))
 
 (defn dismiss-error! [url]
   (swap! db requests/dismiss url))
@@ -284,7 +337,7 @@
   []
   (let [db-state @db]
     [:div.app
-     [c/header app-version]
+     [c/header app-version [c/data-freshness (data-freshness db-state)]]
      [c/error-banner {:errors (requests/errors db-state)
                       :on-dismiss dismiss-error!}]
      [:div.app-body
@@ -311,7 +364,9 @@
          [c/resize-handle]
          [c/panel {:id "message" :minSize "15"}
           [c/error-boundary
-           [c/message-view (:current-message db-state {})]]]]]]]]))
+           (let [entry (selected-log-entry db-state)]
+             [c/log-entry-view {:entry entry
+                                :extra-fields (extra-fields entry)}])]]]]]]]))
 
 ;;
 
