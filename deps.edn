@@ -1,14 +1,15 @@
-{:paths
- ["src" "resources"]
+{:paths ["src/main" "resources"]
 
  :deps
  {org.clojure/clojurescript {:mvn/version "1.12.145"}
   reagent/reagent {:mvn/version "2.0.1"
-                   :exclusion [cljsjs/react cljsjs/react-dom]}}
+                   :exclusions [cljsjs/react cljsjs/react-dom]}}
 
  :aliases
- {:dev {:extra-deps {thheller/shadow-cljs {:mvn/version "3.3.8"}
-                     binaryage/devtools {:mvn/version "1.0.7"}}}
+ {:dev {:extra-paths ["src/dev"]
+        :extra-deps {thheller/shadow-cljs {:mvn/version "3.6.0"}
+                     binaryage/devtools {:mvn/version "1.0.7"}
+                     djblue/portal {:mvn/version "0.65.0"}}}
   :test {:extra-deps {org.clojure/test.check {:mvn/version "1.1.1"}}
          :extra-paths ["src/test"]}
   :codox {:extra-deps {codox/codox {:mvn/version "0.10.8"}}
@@ -19,5 +20,5 @@
                       :output-path  "target/doc"
                       :metadata     {:doc/format :markdown}
                       :project      {:name "Genomics Services Monitor"
-                                     :version "0.0.1"
+                                     :version "0.4.0"
                                      :description ""}}}}}

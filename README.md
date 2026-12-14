@@ -20,7 +20,7 @@ After cloning this repository, run `npm install` from the top-level of the repo 
 M-x package-install RET cider RET
 ```
 
-Once CIDER has been installed, open the [src/genomics_services_monitor/core.cljs](src/genomics_services_monitor/core.cljs) file in Emacs. Then, start a CIDER REPL by running:
+Once CIDER has been installed, open the [src/main/genomics_services_monitor/core.cljs](src/main/genomics_services_monitor/core.cljs) file in Emacs. Then, start a CIDER REPL by running:
 
 ```
 M-x cider-jack-in-cljs

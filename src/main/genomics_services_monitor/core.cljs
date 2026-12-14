@@ -1,0 +1,345 @@
+(ns genomics-services-monitor.core
+  (:require [clojure.string :as str]
+            [reagent.core :as r]
+            [reagent.dom.client :as rdomc]
+            [ag-grid-community :refer [ModuleRegistry AllCommunityModule]]
+            [goog.crypt]
+            [goog.crypt.Md5]
+            [genomics-services-monitor.components :as c]
+            [genomics-services-monitor.requests :as requests]))
+
+(def default-config
+  "Used until (or if) data/config.json loads."
+  {:refresh-rate-ms 10000
+   :max-time-since-last-checked-seconds 300
+   :max-time-since-last-active-seconds 300
+   :accounts []})
+
+(defonce db (r/atom (merge default-config
+                           {:current-time-ms (.getTime (js/Date.))
+                            :services-by-account {}
+                            :logs-by-service-by-account {}})))
+
+(def app-version "v0.4.0")
+
+(def config-url "data/config.json")
+
+;;
+;; Helper functions
+;;
+
+(defn md5-hash [s]
+  (goog.crypt/byteArrayToHex
+   (let [md5 (goog.crypt.Md5.)]
+     (.update md5 (goog.crypt/stringToUtf8ByteArray s))
+     (.digest md5))))
+
+(defn sleep [ms]
+  (js/Promise. (fn [resolve] (js/setTimeout resolve ms))))
+
+(defn parse-timestamp
+  "Parse a timestamp string in 'YYYY-MM-DD HH:mm:ss' format into a js/Date.
+   Interprets the timestamp as local time."
+  [ts-str]
+  (js/Date. (str/replace ts-str #" " "T")))
+
+(defn timestamp-stale?
+  "True if `ts-str` is more than `max-age-seconds` before `current-time-ms`.
+  Nil if either is missing, or `ts-str` can't be parsed."
+  [current-time-ms ts-str max-age-seconds]
+  (when (and current-time-ms ts-str max-age-seconds)
+    (let [ts-ms (.getTime (parse-timestamp ts-str))]
+      (when-not (js/isNaN ts-ms)
+        (> (/ (- current-time-ms ts-ms) 1000) max-age-seconds)))))
+
+;;
+;; Data loading
+;;
+;; Every load goes through `requests/fetch-json!`, which records progress
+;; and failures under :requests in the db (see
+;; genomics-services-monitor.requests).
+
+(defn config-from-json
+  "The db keys set by a parsed config.json. Keys missing from the file
+  are left out, so the defaults stay in place."
+  [{:keys [accounts
+           refresh_rate_ms
+           max_time_since_last_checked_seconds
+           max_time_since_last_active_seconds]}]
+  (cond-> {}
+    (sequential? accounts) (assoc :accounts (mapv str accounts))
+    (and (number? refresh_rate_ms) (pos? refresh_rate_ms)) (assoc :refresh-rate-ms refresh_rate_ms)
+    (number? max_time_since_last_checked_seconds) (assoc :max-time-since-last-checked-seconds max_time_since_last_checked_seconds)
+    (number? max_time_since_last_active_seconds) (assoc :max-time-since-last-active-seconds max_time_since_last_active_seconds)))
+
+(defn load-config
+  "Load configuration from data/config.json and merge it into the db.
+  Returns a promise that resolves once it has loaded (or failed)."
+  []
+  (requests/fetch-json! db config-url
+                        {:label "site configuration (data/config.json)"
+                         :valid? map?
+                         :on-success #(swap! db merge (config-from-json %))}))
+
+(defn services-url [account]
+  (str "data/" account "_services.json"))
+
+(defn records?
+  "True if `x` is a sequence of maps, the shape of the services and log files."
+  [x]
+  (and (sequential? x) (every? map? x)))
+
+(defn load-services
+  "Load the services file for `account` and store it in the db."
+  [account]
+  (requests/fetch-json! db (services-url account)
+                        {:label (str "services for account " account)
+                         :valid? records?
+                         :tags {:kind :services :account account}
+                         :on-success #(swap! db assoc-in [:services-by-account account] %)}))
+
+(defn log-url [account service-name]
+  (str "data/logs/" account "/" service-name "_log.json"))
+
+(defn load-service-log
+  "Load the log for a service and store it in the db. Not every service
+  has a log file yet, so a missing one isn't treated as an error."
+  [account service-name]
+  (requests/fetch-json! db (log-url account service-name)
+                        {:label (str "log for " service-name " (" account ")")
+                         :valid? records?
+                         :optional? true
+                         :tags {:kind :log :account account :service-name service-name}
+                         :on-success #(swap! db assoc-in [:logs-by-service-by-account account service-name] %)}))
+
+(defn ^:async poll!
+  "Call `f` (which returns a promise), wait for it, then sleep for the
+  configured refresh rate, forever. Errors are recorded by the requests
+  `f` makes, so they never stop the loop."
+  [f]
+  (while true
+    (try
+      (await (f))
+      (catch :default e
+        (js/console.error "Polling failed" e)))
+    (await (sleep (:refresh-rate-ms @db)))))
+
+(defn refresh-services
+  "Load the services file for every configured account."
+  []
+  (swap! db assoc :current-time-ms (.getTime (js/Date.)))
+  (js/Promise.all (into-array (map load-services (:accounts @db)))))
+
+(defn refresh-selected-log
+  "Reload the log of the selected service, if there is one."
+  []
+  (let [{:keys [selected-service-account selected-service-name]} @db]
+    (if (and selected-service-account selected-service-name)
+      (load-service-log selected-service-account selected-service-name)
+      (js/Promise.resolve nil))))
+
+;;
+;; Row data for tables
+;;
+
+(defn service-row-id [{:keys [account service_name]}]
+  (str account ":" service_name))
+
+(defn service-row
+  "A service as shown in the services table. If it hasn't been checked
+  recently its state is 'unknown', and stale timestamps are flagged."
+  [{:keys [current-time-ms
+           max-time-since-last-checked-seconds
+           max-time-since-last-active-seconds]}
+   service]
+  (let [checked-stale? (boolean (timestamp-stale? current-time-ms (:timestamp_checked service)
+                                                  max-time-since-last-checked-seconds))
+        active-stale? (boolean (timestamp-stale? current-time-ms (:timestamp_last_active service)
+                                                 max-time-since-last-active-seconds))]
+    (cond-> (assoc service
+                   :row_id (service-row-id service)
+                   :timestamp_checked_stale checked-stale?
+                   :timestamp_last_active_stale active-stale?)
+      checked-stale? (assoc :active_state "unknown"))))
+
+(defn services-row-data [db-state]
+  (->> (:accounts db-state)
+       (mapcat #(get-in db-state [:services-by-account %]))
+       (map #(service-row db-state %))))
+
+(defn source-url
+  "Link to `line-num` of a service's Python module on GitHub."
+  [service-name module line-num]
+  (when (and (seq service-name) (seq module))
+    (str "https://github.com/BCCDC-PHL/"
+         service-name
+         "/blob/main/"
+         (str/replace service-name #"-" "_") "/"
+         module ".py"
+         "#L" line-num)))
+
+(defn log-row-id [{:keys [timestamp message]}]
+  (str timestamp "-" (md5-hash (pr-str message))))
+
+(defn selected-service-log [db-state]
+  (let [{:keys [selected-service-account selected-service-name]} db-state]
+    (get-in db-state [:logs-by-service-by-account selected-service-account selected-service-name])))
+
+(defn logs-row-data [db-state]
+  (let [service-name (:selected-service-name db-state)]
+    (map (fn [entry]
+           (assoc entry
+                  :row_id (log-row-id entry)
+                  :event_type (get-in entry [:message :event_type] "unknown")
+                  :source_url (source-url service-name (:module entry) (:line_num entry))))
+         (selected-service-log db-state))))
+
+;;
+;; Loading and empty states
+;;
+
+(defn services-no-rows-message [db-state]
+  (cond
+    (= :error (requests/request-status db-state config-url))
+    "The site configuration couldn't be loaded (see the message above)"
+
+    (and (= :ok (requests/request-status db-state config-url))
+         (empty? (:accounts db-state)))
+    "No accounts are configured in data/config.json"
+
+    (some #(= :error (:status %)) (requests/matching db-state {:kind :services}))
+    "Services couldn't be loaded (see the message above)"
+
+    :else "No services"))
+
+(defn services-loading? [db-state]
+  (or (= :loading (requests/request-status db-state config-url))
+      (requests/loading? db-state {:kind :services})))
+
+(defn selected-log-url [db-state]
+  (let [{:keys [selected-service-account selected-service-name]} db-state]
+    (when (and selected-service-account selected-service-name)
+      (log-url selected-service-account selected-service-name))))
+
+(defn logs-no-rows-message [db-state]
+  (if-let [url (selected-log-url db-state)]
+    (case (requests/request-status db-state url)
+      :missing (str "No log file found for " (:selected-service-name db-state))
+      :error "The log couldn't be loaded (see the message above)"
+      "No log entries")
+    "Select a service to see its log"))
+
+(defn logs-loading? [db-state]
+  (= :loading (some->> (selected-log-url db-state) (requests/request-status db-state))))
+
+;;
+;; Event handlers
+;;
+
+(defn service-selected
+  "Selection handler for the services table: show the selected service's log."
+  [^js e]
+  (when (not= "rowDataChanged" (.-source e))
+    (let [{:keys [service_name account]} (first (c/selected-rows e))]
+      (when (and service_name account)
+        (swap! db assoc
+               :selected-service-name service_name
+               :selected-service-account account
+               :current-message {})
+        (load-service-log account service_name)))))
+
+(defn restore-service-selection
+  "Select the service recorded in the db once the services grid has rows.
+  The grid forgets its selection when it remounts (in development, Reagent
+  remounts the whole app on every hot reload)."
+  [^js e]
+  (let [{:keys [selected-service-account selected-service-name]} @db]
+    (when (and selected-service-account selected-service-name)
+      (some-> (.getRowNode (.-api e) (service-row-id {:account selected-service-account
+                                                      :service_name selected-service-name}))
+              (.setSelected true)))))
+
+(defn log-selected
+  "Selection handler for the logs table: show the selected entry's message."
+  [^js e]
+  (when (not= "rowDataChanged" (.-source e))
+    (let [entry (first (c/selected-rows e))]
+      (swap! db assoc :current-message (get entry :message {})))))
+
+(defn dismiss-error! [url]
+  (swap! db requests/dismiss url))
+
+;;
+;; Layout
+;;
+;; The page is a flex column (.app in style.css): the header and any error
+;; banner take the height they need and .app-body fills the rest. Inside the
+;; body, resizable panels put the services table on top, with the selected
+;; service's log and the selected entry's message side by side beneath it.
+;; Each panel has its own error boundary, so a rendering bug in one leaves
+;; the others working.
+
+(defn app
+  "Root component."
+  []
+  (let [db-state @db]
+    [:div.app
+     [c/header app-version]
+     [c/error-banner {:errors (requests/errors db-state)
+                      :on-dismiss dismiss-error!}]
+     [:div.app-body
+      [c/panel-group {:orientation "vertical" :style {:height "100%"}}
+
+       [c/panel {:id "services" :defaultSize "50" :minSize "15"}
+        [c/error-boundary
+         [c/services-table {:row-data (services-row-data db-state)
+                            :loading? (services-loading? db-state)
+                            :no-rows-message (services-no-rows-message db-state)
+                            :on-first-data-rendered restore-service-selection
+                            :on-selection-changed service-selected}]]]
+
+       [c/resize-handle]
+
+       [c/panel {:id "logs" :minSize "15"}
+        [c/panel-group {:orientation "horizontal"}
+         [c/panel {:id "log-entries" :defaultSize "50" :minSize "20"}
+          [c/error-boundary
+           [c/logs-table {:row-data (logs-row-data db-state)
+                          :loading? (logs-loading? db-state)
+                          :no-rows-message (logs-no-rows-message db-state)
+                          :on-selection-changed log-selected}]]]
+         [c/resize-handle]
+         [c/panel {:id "message" :minSize "15"}
+          [c/error-boundary
+           [c/message-view (:current-message db-state {})]]]]]]]]))
+
+;;
+
+(defonce root
+  (when (exists? js/document)
+    (rdomc/create-root (.getElementById js/document "app"))))
+
+(defn render
+  "Render the app into the root app div."
+  []
+  (rdomc/render root [app]))
+
+(defn ^:dev/after-load re-render
+  "Hot-reload hook called by shadow-cljs after code changes.
+  Re-renders from root so that new component definitions take effect.
+  State is preserved because it lives in `defonce` app state db atom."
+  []
+  (render))
+
+(defn ^:async ^:export init!
+  "Exported entry point called by shadow-cljs on page load."
+  []
+  (.registerModules ModuleRegistry #js [AllCommunityModule])
+  (render)
+  (await (load-config))
+  (poll! refresh-services)
+  (poll! refresh-selected-log))
+
+(comment
+  @db
+  (tap> @db))

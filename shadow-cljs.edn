@@ -1,4 +1,5 @@
-{:deps true
+{:deps {:aliases [:dev]}
+ :dev-http {9500 "resources/public"}
  :builds {:test {:target :node-test
                  :output-to "target/test/test.js"
                  :ns-regexp "-test$"
@@ -7,6 +8,5 @@
                 :output-dir "resources/public/js"
                 :asset-path "/js"
                 :modules {:main {:init-fn genomics-services-monitor.core/init!}}
-                :devtools {:http-root "resources/public"
-                           :http-port 9500}
+                :build-hooks [(shadow.cljs.build-report/hook {:output-to "build-reports/report.html"})]
                 :release {:compiler-options {:optimizations :simple}}}}}
