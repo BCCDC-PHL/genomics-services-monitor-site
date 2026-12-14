@@ -1,0 +1,214 @@
+/* Layout is all flexbox. The two properties worth knowing:
+     display: flex;            lay children out in a row...
+     flex-direction: column;   ...or in a column instead.
+   Then on each child, `flex: 0 0 auto` means "take the size of your content"
+   and `flex: 1 1 auto` means "grow to fill whatever space is left". */
+
+/* The app fills the viewport (the iframe, when embedded) without scrolling.
+   --app-top-offset reserves space for the wrapper's menu button, which
+   overlays the top of the page. Set it to 0px if the page isn't embedded. */
+:root {
+  --app-top-offset: 16px;
+  --app-gap: 4px;
+  --resize-handle-size: 6px;
+  --resize-handle-color: #e2e2e2;
+  --resize-handle-active-color: #004a87;
+  --brand-color: #004a87;
+}
+
+html, body, #app {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+/* Page: header on top, body filling the rest. */
+.app {
+  box-sizing: border-box;
+  height: 100%;
+  padding: var(--app-top-offset) var(--app-gap) var(--app-gap);
+  display: flex;
+  flex-direction: column;
+  gap: var(--app-gap);
+}
+
+/* Header: title block pushed left, logo pushed right. */
+.app-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: Arial, sans-serif;
+}
+
+.app-title {
+  display: flex;
+  align-items: baseline;
+  gap: 1em;
+}
+
+.app-title h1 {
+  margin: 0;
+  color: var(--brand-color);
+}
+
+.app-version {
+  color: grey;
+}
+
+.app-header-right {
+  display: flex;
+  align-items: center;
+  gap: 1.5em;
+}
+
+/* "Site updated 5 s ago", "Collector last ran 40 s ago" */
+.data-freshness {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 13px;
+  color: grey;
+  cursor: default;
+}
+
+.data-freshness .stale {
+  color: #8a5a00;
+  background-color: var(--stale-color, #fbe6b3);
+  padding: 0 4px;
+  border-radius: 3px;
+}
+
+.app-body {
+  flex: 1 1 auto;
+  /* Without this a flex child won't shrink below its content's height,
+     so the tables would push the page taller than the window. */
+  min-height: 0;
+}
+
+/* react-resizable-panels puts an inline `flex: 0 0 auto` on the handle, which
+   beats any flex-basis set here, so size it with width/height instead.
+   A "vertical" separator is a vertical bar between side-by-side panels. */
+.resize-handle[aria-orientation="vertical"] {
+  width: var(--resize-handle-size);
+}
+
+.resize-handle[aria-orientation="horizontal"] {
+  height: var(--resize-handle-size);
+}
+
+.resize-handle {
+  background-color: var(--resize-handle-color);
+  border-radius: 2px;
+  transition: background-color 0.15s;
+}
+
+.resize-handle:hover,
+.resize-handle:active,
+.resize-handle:focus-visible,
+.resize-handle[data-separator="active"] {
+  background-color: var(--resize-handle-active-color);
+  outline: none;
+}
+
+/* Errors */
+
+.error-banner {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: Arial, sans-serif;
+  font-size: 13px;
+}
+
+.error-banner-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1em;
+  padding: 4px 8px;
+  background-color: #fdecea;
+  border: 1px solid #e6675e;
+  border-radius: 3px;
+  color: #611a15;
+}
+
+.error-banner-actions {
+  display: flex;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.panel-error {
+  box-sizing: border-box;
+  height: 100%;
+  padding: 1em;
+  border: 1px solid #e6675e;
+  font-family: Arial, sans-serif;
+  font-size: 13px;
+}
+
+.panel-error-detail {
+  color: grey;
+  font-family: monospace;
+}
+
+/* Tables */
+
+.table {
+  position: relative;
+  height: 100%;
+}
+
+/* Shown over an empty table; clicks pass through to the grid. */
+.table-message {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  font-family: Arial, sans-serif;
+  font-size: 12px;
+  color: #555;
+}
+
+/* Log levels and message */
+
+.colored-tag {
+  padding: 2px;
+  border-radius: 4px;
+  margin-right: 4px;
+}
+
+/* The selected log entry: message, then any extra fields. */
+.log-entry-view {
+  box-sizing: border-box;
+  height: 100%;
+  overflow: auto;
+  padding: 4px 8px;
+  border: 1px solid #babfc7;
+  font-family: Arial, sans-serif;
+}
+
+.log-entry-view h3 {
+  margin: 8px 0 2px;
+  font-size: 12px;
+  color: grey;
+}
+
+.log-entry-view pre {
+  margin: 0;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.log-entry-empty {
+  color: #555;
+  font-size: 12px;
+  text-align: center;
+  margin-top: 2em;
+}
