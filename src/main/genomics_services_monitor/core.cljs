@@ -121,11 +121,19 @@
                          :tags {:kind :log :account account :service-name service-name}
                          :on-success #(swap! db assoc-in [:logs-by-service-by-account account service-name] %)}))
 
-(defn metrics-url [account service-name]
-  (str "data/metrics/" account "/" service-name "_metrics.json"))
+(defn metrics-url
+  "Where the collector writes a service's resource usage history, as JSON
+  Lines. With `old?`, where versions before that wrote it as a JSON list."
+  ([account service-name] (metrics-url account service-name false))
+  ([account service-name old?]
+   (str "data/metrics/" account "/" service-name "_metrics.json" (when-not old? "l"))))
 
-(defn host-metrics-url [account]
-  (str "data/metrics/" account "/host_metrics.json"))
+(defn host-metrics-url
+  "Where the collector writes the host's resource usage history (see
+  metrics-url)."
+  ([account] (host-metrics-url account false))
+  ([account old?]
+   (str "data/metrics/" account "/host_metrics.json" (when-not old? "l"))))
 
 (defn load-service-metrics
   "Load a service's resource usage history and store it in the db. Older
@@ -133,6 +141,8 @@
   [account service-name]
   (requests/fetch-json! db (metrics-url account service-name)
                         {:label (str "resource history for " service-name " (" account ")")
+                         :format :jsonl
+                         :fallback-url (metrics-url account service-name true)
                          :valid? records?
                          :optional? true
                          :tags {:kind :metrics :account account :service-name service-name}
@@ -144,6 +154,8 @@
   [account]
   (requests/fetch-json! db (host-metrics-url account)
                         {:label (str "host resource history (" account ")")
+                         :format :jsonl
+                         :fallback-url (host-metrics-url account true)
                          :valid? records?
                          :optional? true
                          :tags {:kind :host-metrics}

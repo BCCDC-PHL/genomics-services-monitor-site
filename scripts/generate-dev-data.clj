@@ -340,9 +340,12 @@ ZeroDivisionError: division by zero")
 (defn metrics-path [account file-name]
   (str data-dir "/metrics/" account "/" file-name))
 
-(defn write-compact-json! [path data]
+(defn jsonl [samples]
+  (apply str (map #(str (json/generate-string %) "\n") samples)))
+
+(defn write-jsonl! [path samples]
   (io/make-parents path)
-  (spit path (json/generate-string data)))
+  (spit path (jsonl samples)))
 
 (defn write-metrics!
   "Write 24 hours of history for every service and the host."
@@ -352,19 +355,18 @@ ZeroDivisionError: division by zero")
                                    :when (sampled-at? s m)]
                                (service-sample t s m)))]
           :when (seq samples)]
-    (write-compact-json! (metrics-path (:account s) (str (:service_name s) "_metrics.json")) samples))
-  (write-compact-json! (metrics-path "analysis" "host_metrics.json")
+    (write-jsonl! (metrics-path (:account s) (str (:service_name s) "_metrics.jsonl")) samples))
+  (write-jsonl! (metrics-path "analysis" "host_metrics.jsonl")
                        (vec (for [m (range history-minutes -1 -1)
                                   :when (sampled-at? nil m)]
                               (host-sample t m)))))
 
 (defn append-sample!
-  "Add a sample to a history file, dropping samples over 24 hours old."
-  [path sample t]
-  (let [cutoff (service-ts (minutes-ago t history-minutes))
-        samples (try (json/parse-string (slurp path) true) (catch Exception _ []))]
-    (write-compact-json! path (conj (vec (filter #(>= (compare (:timestamp %) cutoff) 0) samples))
-                                    sample))))
+  "Add a sample to the end of a history file, as the collector does. (It
+  also drops old samples about once an hour, which doesn't matter here.)"
+  [path sample _t]
+  (io/make-parents path)
+  (spit path (jsonl [sample]) :append true))
 
 (def last-sample-at (atom nil))
 
@@ -377,9 +379,9 @@ ZeroDivisionError: division by zero")
     (reset! last-sample-at t)
     (doseq [s services
             :when (and (sampled-at? s 0) (zero? (second (history-range s))))]
-      (append-sample! (metrics-path (:account s) (str (:service_name s) "_metrics.json"))
+      (append-sample! (metrics-path (:account s) (str (:service_name s) "_metrics.jsonl"))
                       (service-sample t s 0) t))
-    (append-sample! (metrics-path "analysis" "host_metrics.json") (host-sample t 0) t)))
+    (append-sample! (metrics-path "analysis" "host_metrics.jsonl") (host-sample t 0) t)))
 
 ;;
 ;; Writing

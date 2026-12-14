@@ -2,8 +2,8 @@
   "Shaping the collector's resource usage history for charts.
 
   The collector keeps a rolling history per service
-  (data/metrics/<account>/<service>_metrics.json) and optionally one for
-  the host (host_metrics.json): a list of samples, one per scan, each with
+  (data/metrics/<account>/<service>_metrics.jsonl) and optionally one for
+  the host (host_metrics.jsonl): JSON Lines, a sample per scan, each with
   a 'YYYY-MM-DD HH:mm:ss' timestamp. A service that wasn't running, or
   couldn't be checked, has no samples for that time, so long gaps between
   samples are kept as gaps in the chart rather than drawn across."
