@@ -183,3 +183,31 @@
       (is (= "active" (:active_state row)))
       (is (str/includes? (:check_error_message row) "boom")))
     (is (nil? (:check_error_message (core/service-row db-state {:account "a" :service_name "s"}))))))
+
+(deftest bytes->mb-test
+  (is (= 1.5 (core/bytes->mb (* 1.5 1024 1024))))
+  (is (= 1024 (core/bytes->mb (* 1024 1024 1024))))
+  (is (nil? (core/bytes->mb nil))))
+
+(deftest resource-usage-description-test
+  (is (= "Added up from /proc over 3 processes (42 threads). Memory is PSS; CPU is since the previous check."
+         (core/resource-usage-description {:memory_bytes 1 :num_processes 3 :tasks 42 :metrics_source "procfs"} false)))
+  (is (= "Reported by systemd (7 tasks). CPU is since the previous check."
+         (core/resource-usage-description {:memory_bytes 1 :tasks 7 :metrics_source "systemd"} false)))
+  (testing "stale figures say so"
+    (is (str/ends-with? (core/resource-usage-description {:memory_bytes 1 :num_processes 1 :metrics_source "procfs"} true)
+                        "may be out of date.")))
+  (testing "not running: no figures, no description"
+    (is (nil? (core/resource-usage-description {:memory_bytes nil} false)))))
+
+(deftest service-row-resource-usage-test
+  (let [row (core/service-row {:current-time-ms (ms "2026-01-01 12:00:30")
+                               :max-time-since-last-checked-seconds 300
+                               :max-time-since-last-active-seconds 300}
+                              {:account "a" :service_name "s" :active_state "active"
+                               :timestamp_checked "2026-01-01 12:00:00"
+                               :memory_bytes (* 1100 1024 1024) :cpu_percent 12.5
+                               :num_processes 2 :tasks 40 :metrics_source "procfs"})]
+    (is (= 1100 (:memory_mb row)))
+    (is (= 12.5 (:cpu_percent row)))
+    (is (str/starts-with? (:resource_usage_description row) "Added up from /proc over 2 processes"))))

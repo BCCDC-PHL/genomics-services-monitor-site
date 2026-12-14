@@ -19,7 +19,9 @@
 ;; The services cover each state the UI handles: active, inactive,
 ;; failed, activating, an idle service, two whose checks are failing
 ;; (one recently, one for long enough that it's shown as unknown), one
-;; with no version and one with no log file. Logs come in
+;; with no version and one with no log file. Running services have CPU and
+;; memory figures, as the collector reads them from /proc on cgroups v1, and
+;; a couple have been restarted by systemd. Logs come in
 ;; the two formats the services use. Newer services (JSONFormatter in
 ;; logging_config.py) sometimes log a plain-string message, add an
 ;; `exception` traceback to some errors and occasionally an extra= field.
@@ -81,22 +83,22 @@
   checking that long ago. :check-error means the collector is trying but
   its checks fail, so it writes check_error with the time of the failed
   attempt (and leaves timestamp_checked alone)."
-  [{:account "analysis" :service_name "auto-fastq-symlink" :version "0.1.1"
+  [{:account "analysis" :service_name "auto-fastq-symlink" :version "0.1.1" :usage [62 0.4 1 2]
     :active_state "active" :started (* 60 24 3) :last-active 0}
-   {:account "analysis" :service_name "auto-irida-upload-staging" :version "1.0.0"
+   {:account "analysis" :service_name "auto-irida-upload-staging" :version "1.0.0" :usage [85 0.1 1 3]
     :active_state "active" :started (* 60 24 12) :last-active 25}
-   {:account "analysis" :service_name "auto-nanopore-run-qc-check" :version "0.1.0"
+   {:account "analysis" :service_name "auto-nanopore-run-qc-check" :version "0.1.0" :restarts 3
     :active_state "failed" :started (* 60 5) :last-active 47}
    {:account "analysis" :service_name "sequencing-runs-collector" :old-style? true :version "0.2.0"
     :active_state "inactive" :started (* 60 24 30) :last-active (* 60 24 2)}
-   {:account "analysis" :service_name "routine-sequence-qc-collector" :version nil
+   {:account "analysis" :service_name "routine-sequence-qc-collector" :version nil :usage [140 2.5 2 6]
     :active_state "active" :started (* 60 24 40) :last-active 3 :no-log? true
     :checked 2 :check-error "Failed to get properties: Connection timed out"}
-   {:account "sequencing" :service_name "illumina-uploader" :old-style? true :version "0.9.0"
+   {:account "sequencing" :service_name "illumina-uploader" :old-style? true :version "0.9.0" :usage [210 35 3 9]
     :active_state "active" :started (* 60 24 6) :last-active 1}
-   {:account "sequencing" :service_name "nanopore-uploader" :version "0.3.2"
+   {:account "sequencing" :service_name "nanopore-uploader" :version "0.3.2" :usage [1150 140 6 70] :restarts 1
     :active_state "activating" :started 0 :last-active 0}
-   {:account "sequencing" :service_name "sequence-data-submission-service" :old-style? true :version "0.4.1"
+   {:account "sequencing" :service_name "sequence-data-submission-service" :old-style? true :version "0.4.1" :usage [95 0.2 1 2]
     :active_state "active" :started (* 60 24 9) :last-active 90 :checked 45
     :check-error "Failed to connect to bus: No such file or directory"}])
 
@@ -104,11 +106,28 @@
   "A plausible systemd SubState for each ActiveState."
   {"active" "running" "inactive" "dead" "failed" "failed" "activating" "start"})
 
-(defn service-record [t {:keys [service_name active_state version started last-active checked check-error] :as s}]
+(defn resource-usage
+  "CPU and memory for a running service, varying a little on each write
+  like real measurements. Empty for services that aren't running.
+  :usage is [memory-mb cpu-percent processes threads]."
+  [{:keys [active_state usage]}]
+  (if (and usage (#{"active" "activating"} active_state))
+    (let [[memory-mb cpu processes threads] usage
+          jitter (fn [x spread] (* x (+ (- 1 spread) (* 2 spread (.nextDouble rng)))))]
+      {:memory_bytes (long (* 1024 1024 (jitter memory-mb 0.05)))
+       :cpu_percent (/ (Math/round (* 10 (jitter cpu 0.5))) 10.0)
+       :tasks threads
+       :num_processes processes
+       :metrics_source "procfs"})
+    {:memory_bytes nil :cpu_percent nil :tasks nil :num_processes nil :metrics_source nil}))
+
+(defn service-record [t {:keys [service_name active_state version started last-active checked check-error restarts] :as s}]
   (-> s
       (select-keys [:service_name :account :active_state])
       (assoc :service_id (str service_name ".service")
-             :sub_state (sub-states active_state))
+             :sub_state (sub-states active_state)
+             :n_restarts (or restarts 0))
+      (merge (resource-usage s))
       (cond-> version (assoc :version version))
       (cond-> check-error (assoc :check_error check-error
                                  :timestamp_check_failed (service-ts t)))

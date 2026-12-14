@@ -159,6 +159,28 @@
            checked-stale? (str "Its state is unknown: it was last checked successfully at " timestamp_checked ".")
            :else (str "Showing its state from the last successful check, at " timestamp_checked ".")))))
 
+(defn bytes->mb
+  "Bytes as megabytes, to one decimal place. Missing values stay missing."
+  [n]
+  (when (number? n)
+    (/ (js/Math.round (/ n 104857.6)) 10)))
+
+(defn resource-usage-description
+  "Explains a service's CPU and memory figures, for their tooltips: what
+  they cover and where they came from. Nil if there are none."
+  [{:keys [memory_bytes num_processes tasks metrics_source]} checked-stale?]
+  (when (some? memory_bytes)
+    (str (case metrics_source
+           "procfs" (str "Added up from /proc over "
+                         num_processes (if (= 1 num_processes) " process" " processes")
+                         (when tasks (str " (" tasks " threads)"))
+                         ". Memory is PSS; CPU is since the previous check.")
+           "systemd" (str "Reported by systemd"
+                          (when tasks (str " (" tasks " tasks)"))
+                          ". CPU is since the previous check.")
+           "")
+         (when checked-stale? "\nThese are from the last successful check, so may be out of date."))))
+
 (defn service-row
   "A service as shown in the services table. If it hasn't been checked
   recently its state is 'unknown', and stale timestamps are flagged. If
@@ -175,7 +197,9 @@
                    :row_id (service-row-id service)
                    :timestamp_checked_stale checked-stale?
                    :timestamp_last_active_stale active-stale?
-                   :check_error_message (check-error-message service checked-stale?))
+                   :check_error_message (check-error-message service checked-stale?)
+                   :memory_mb (bytes->mb (:memory_bytes service))
+                   :resource_usage_description (resource-usage-description service checked-stale?))
       checked-stale? (assoc :active_state "unknown"))))
 
 (defn services-row-data [db-state]

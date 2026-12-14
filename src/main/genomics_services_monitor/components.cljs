@@ -221,6 +221,34 @@
         [:span.check-error-marker {:aria-label "The last check of this service failed"}
          "\u26a0"])])))
 
+(def ^:private number-format
+  (memoize (fn [decimals]
+             (js/Intl.NumberFormat. js/undefined #js {:minimumFractionDigits decimals
+                                                      :maximumFractionDigits decimals}))))
+
+(defn- number-formatter
+  "A valueFormatter showing numbers with thousands separators and
+  `decimals` decimal places. Missing values stay blank."
+  [decimals]
+  (fn [^js params]
+    (let [v (.-value params)]
+      (if (number? v) (.format (number-format decimals) v) ""))))
+
+(defn- numeric-cell-class
+  "A cellClass for a numeric column that adds `extra-class` when
+  `(pred params)` is true. A column's own cellClass replaces its type's,
+  so this keeps numericColumn's right alignment."
+  [pred extra-class]
+  (fn [^js params]
+    (if (pred params)
+      #js ["ag-right-aligned-cell" extra-class]
+      "ag-right-aligned-cell")))
+
+(def ^:private stale-metric-class
+  "Greys out CPU and memory figures when the service hasn't been checked
+  recently, since they're out of date."
+  (numeric-cell-class #(some-> ^js % .-data .-timestamp_checked_stale true?) "stale-metric"))
+
 (def services-table-column-defs
   [{:field "service_name"
     :headerName "Service Name"
@@ -234,6 +262,31 @@
     :minWidth 180
     :cellStyle active-state-style
     :cellRenderer status-cell-renderer}
+   {:field "memory_mb"
+    :headerName "Memory (MB)"
+    :headerTooltip "Current memory use"
+    :type "numericColumn"
+    :minWidth 110
+    :filter "agNumberColumnFilter"
+    :valueFormatter (number-formatter 1)
+    :cellClass stale-metric-class
+    :tooltipField "resource_usage_description"}
+   {:field "cpu_percent"
+    :headerName "CPU (%)"
+    :headerTooltip "CPU use since the previous check, as a percentage of one core (so it can be over 100)"
+    :type "numericColumn"
+    :minWidth 90
+    :filter "agNumberColumnFilter"
+    :valueFormatter (number-formatter 1)
+    :cellClass stale-metric-class
+    :tooltipField "resource_usage_description"}
+   {:field "n_restarts"
+    :headerName "Restarts"
+    :headerTooltip "How many times systemd has restarted the service since it was started"
+    :type "numericColumn"
+    :minWidth 90
+    :filter "agNumberColumnFilter"
+    :cellClass (numeric-cell-class #(pos? (.-value ^js %)) "restarted")}
    {:field "timestamp_started"
     :headerName "Timestamp Started"
     :minWidth 180}
