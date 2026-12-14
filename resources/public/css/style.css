@@ -175,6 +175,25 @@ html, body, #app {
   color: #555;
 }
 
+/* Service Status: a marker when the last check failed (see
+   status-cell-renderer); the cell's tooltip says why. */
+.status-cell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.check-error-marker {
+  padding: 0 4px;
+  border-radius: 3px;
+  background-color: #fff;
+  color: #8a5a00;
+  font-weight: bold;
+  line-height: 16px;
+  cursor: help;
+}
+
 /* Log levels and message */
 
 .colored-tag {

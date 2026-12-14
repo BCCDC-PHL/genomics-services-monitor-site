@@ -145,9 +145,24 @@
 (defn service-row-id [{:keys [account service_name]}]
   (str account ":" service_name))
 
+(defn check-error-message
+  "Explains a failed check, for the Service Status tooltip: when the
+  collector last tried, the error, and what the status shown is based on.
+  Nil if the last check didn't fail."
+  [{:keys [check_error timestamp_check_failed timestamp_checked]} checked-stale?]
+  (when (seq check_error)
+    (str "The collector couldn't check this service"
+         (when timestamp_check_failed (str " (last tried " timestamp_check_failed ")"))
+         ":\n" check_error "\n\n"
+         (cond
+           (not timestamp_checked) "It hasn't been checked successfully yet."
+           checked-stale? (str "Its state is unknown: it was last checked successfully at " timestamp_checked ".")
+           :else (str "Showing its state from the last successful check, at " timestamp_checked ".")))))
+
 (defn service-row
   "A service as shown in the services table. If it hasn't been checked
-  recently its state is 'unknown', and stale timestamps are flagged."
+  recently its state is 'unknown', and stale timestamps are flagged. If
+  the collector's last check failed, :check_error_message explains why."
   [{:keys [current-time-ms
            max-time-since-last-checked-seconds
            max-time-since-last-active-seconds]}
@@ -159,7 +174,8 @@
     (cond-> (assoc service
                    :row_id (service-row-id service)
                    :timestamp_checked_stale checked-stale?
-                   :timestamp_last_active_stale active-stale?)
+                   :timestamp_last_active_stale active-stale?
+                   :check_error_message (check-error-message service checked-stale?))
       checked-stale? (assoc :active_state "unknown"))))
 
 (defn services-row-data [db-state]
