@@ -4,9 +4,12 @@
   shaping of row data live in `genomics-services-monitor.core`."
   (:require [reagent.core :as r]
             [ag-grid-react :refer [AgGridReact]]
+            [ag-charts-react :refer [AgCharts]]
             [react-resizable-panels :refer [Group Panel Separator]]))
 
 (def ag-grid-react (r/adapt-react-class AgGridReact))
+
+(def ag-charts (r/adapt-react-class AgCharts))
 
 (def palette {:red    "#e6675e"
               :yellow "#f5d76e"
@@ -400,3 +403,127 @@
              [:section
               [:h3 (name k)]
               [:pre (pretty v)]])))])
+
+;; Tabs
+
+(defn tabs
+  "A row of tabs above `content`, which fills the rest of the height.
+  `tabs` is a seq of [key label]; `selected` is the selected key."
+  [{:keys [tabs selected on-select]} content]
+  [:div.tabs
+   [:div.tab-bar {:role "tablist"}
+    (for [[k label] tabs]
+      ^{:key k}
+      [:button.tab {:role "tab"
+                    :type "button"
+                    :aria-selected (= k selected)
+                    :class (when (= k selected) "selected")
+                    :on-click #(on-select k)}
+       label])]
+   [:div.tab-content {:role "tabpanel"} content]])
+
+;; Resource usage charts
+
+(def chart-colors
+  {:service "#004a87"
+   :used "#004a87"
+   :total "#919191"
+   :swap "#e6675e"
+   :load "#e69b00"})
+
+(defn- history-chart
+  "A line chart of `points` (maps with :time in ms) over the time window
+  `[start end]` (ms), so that every chart lines up. `series` is a seq of
+  {:y-key :y-name :color :dashed?}. `markers` are times (ms) to mark
+  with a vertical line labelled `marker-label`."
+  [{:keys [title points series window markers marker-label y-max]}]
+  (let [[start end] window]
+    [:div.history-chart
+     [ag-charts
+      {:style {:height "100%" :width "100%"}
+       :options {:data (map #(update % :time (fn [t] (js/Date. t))) points)
+                 :animation {:enabled false}
+                 ;; ag-charts won't otherwise draw smaller than 300x300,
+                 ;; which overflows the panel when it's short.
+                 :minHeight 80
+                 :minWidth 200
+                 :title {:text title :fontSize 13}
+                 :padding {:top 4 :right 12 :bottom 4 :left 4}
+                 :legend {:enabled (> (count series) 1) :position "top" :item {:marker {:size 8}}}
+                 :series (for [{:keys [y-key y-name color dashed?]} series]
+                           (cond-> {:type "line"
+                                    :xKey "time"
+                                    :yKey (name y-key)
+                                    :yName y-name
+                                    :stroke color
+                                    :strokeWidth 1.5
+                                    :marker {:enabled false}}
+                             dashed? (assoc :lineDash [4 4])))
+                 :axes {:x {:type "time"
+                            :position "bottom"
+                            :min (js/Date. start)
+                            :max (js/Date. end)
+                            :crossLines (for [m markers]
+                                          {:type "line"
+                                           :value (js/Date. m)
+                                           :stroke (palette :red)
+                                           :lineDash [3 3]
+                                           :label {:text marker-label :position "top" :fontSize 10}})}
+                        :y (cond-> {:type "number" :position "left" :min 0}
+                             y-max (assoc :max y-max))}}}]]))
+
+(defn- chart-message [message]
+  [:div.history-chart.history-chart-message message])
+
+(defn resource-usage
+  "Charts of the selected service's memory and CPU use beside the host's,
+  over the chosen number of hours. Props come from
+  genomics-services-monitor.core/resource-usage-props."
+  [{:keys [hours hour-options on-select-hours window
+           service-name service-points restart-times service-message
+           host-points cpus host-message]}]
+  [:div.resource-usage
+   [:div.resource-usage-toolbar
+    [:span "Last"]
+    (for [h hour-options]
+      ^{:key h}
+      [:button {:type "button"
+                :class (when (= h hours) "selected")
+                :on-click #(on-select-hours h)}
+       (str h " h")])
+    (when (seq restart-times)
+      [:span.resource-usage-note "Dashed red lines mark restarts"])]
+   [:div.resource-usage-charts
+    [:div.resource-usage-column
+     [:h3 (or service-name "Service")]
+     (if service-message
+       [chart-message service-message]
+       [:<>
+        [history-chart {:title "Memory (MB)"
+                        :points service-points
+                        :series [{:y-key :memory_mb :y-name "Memory (MB)" :color (chart-colors :service)}]
+                        :window window
+                        :markers restart-times
+                        :marker-label "restart"}]
+        [history-chart {:title "CPU (% of one core)"
+                        :points service-points
+                        :series [{:y-key :cpu_percent :y-name "CPU (%)" :color (chart-colors :service)}]
+                        :window window
+                        :markers restart-times
+                        :marker-label "restart"}]])]
+    [:div.resource-usage-column
+     [:h3 "Host"]
+     (if host-message
+       [chart-message host-message]
+       [:<>
+        [history-chart {:title "Memory (GB)"
+                        :points host-points
+                        :series [{:y-key :memory_used_gb :y-name "Used" :color (chart-colors :used)}
+                                 {:y-key :memory_total_gb :y-name "Total" :color (chart-colors :total) :dashed? true}
+                                 {:y-key :swap_used_gb :y-name "Swap used" :color (chart-colors :swap)}]
+                        :window window}]
+        [history-chart {:title (str "CPU (% of all " (or cpus "") " CPUs)")
+                        :points host-points
+                        :series [{:y-key :cpu_percent :y-name "CPU busy" :color (chart-colors :used)}
+                                 {:y-key :load_percent :y-name "Load (1 min, % of CPUs)" :color (chart-colors :load)}]
+                        :window window}]])]]])
