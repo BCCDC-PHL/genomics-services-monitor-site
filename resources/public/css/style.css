@@ -111,6 +111,22 @@ html, body, #app {
   outline: none;
 }
 
+/* Demo build only (see components/demo-banner) */
+.demo-banner {
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  border: 1px solid #9ec9f5;
+  border-radius: 3px;
+  background-color: #eef6fd;
+  font-family: Arial, sans-serif;
+  font-size: 13px;
+  color: #1d3d5c;
+}
+
+.demo-banner a {
+  color: var(--brand-color);
+}
+
 /* Errors */
 
 .error-banner {

@@ -7,6 +7,7 @@
             [goog.crypt.Md5]
             [ag-charts-community :as ag-charts-community]
             [genomics-services-monitor.components :as c]
+            [genomics-services-monitor.demo :as demo]
             [genomics-services-monitor.history :as history]
             [genomics-services-monitor.requests :as requests]))
 
@@ -485,6 +486,8 @@
   (let [db-state @db]
     [:div.app
      [c/header app-version [c/data-freshness (data-freshness db-state)]]
+     (when demo/ENABLED
+       [c/demo-banner {:repo-url demo/repo-url :collector-url demo/collector-url}])
      [c/error-banner {:errors (requests/errors db-state)
                       :on-dismiss dismiss-error!}]
      [:div.app-body
@@ -546,6 +549,8 @@
   []
   (.registerModules ModuleRegistry #js [AllCommunityModule])
   (.registerModules ag-charts-community/ModuleRegistry #js [ag-charts-community/AllCommunityModule])
+  (when demo/ENABLED
+    (demo/start! (:refresh-rate-ms default-config)))
   (render)
   (await (load-config))
   (poll! refresh-services)

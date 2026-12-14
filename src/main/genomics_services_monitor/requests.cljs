@@ -101,6 +101,12 @@
               (merge result))
     (not= :error (:status result)) (dissoc :dismissed?)))
 
+(defonce local-source
+  ;; When set (by the demo build), a function of a URL that returns
+  ;; {:status 200 :body data} or {:status 404}, used in place of fetching.
+  ;; The data is already parsed, whatever the file's format.
+  (atom nil))
+
 (defn parse-jsonl
   "The values in JSON Lines `text`, keywordized. Lines that aren't valid
   JSON are skipped: the last line may be cut short if it's read while
@@ -118,17 +124,21 @@
   (see http-result) :body data}, with :body only when the request
   succeeded. Throws on network and parsing errors."
   [url format optional?]
-  (let [^js response (await (js/fetch url #js {:signal (js/AbortSignal.timeout timeout-ms)
-                                               :cache "no-cache"}))
-        http (http-result (.-status response)
-                          (.. response -headers (get "Content-Type"))
-                          optional?)]
-    (if (= :ok (:status http))
-      {:http http
-       :body (if (= :jsonl format)
-               (parse-jsonl (await (.text response)))
-               (js->clj (await (.json response)) :keywordize-keys true))}
-      {:http http})))
+  (if-let [source @local-source]
+    (let [{:keys [status body]} (source url)]
+      {:http (http-result status "application/json" optional?)
+       :body body})
+    (let [^js response (await (js/fetch url #js {:signal (js/AbortSignal.timeout timeout-ms)
+                                                 :cache "no-cache"}))
+          http (http-result (.-status response)
+                            (.. response -headers (get "Content-Type"))
+                            optional?)]
+      (if (= :ok (:status http))
+        {:http http
+         :body (if (= :jsonl format)
+                 (parse-jsonl (await (.text response)))
+                 (js->clj (await (.json response)) :keywordize-keys true))}
+        {:http http}))))
 
 (defn ^:async fetch-json!
   "GET `url`, parse it as JSON (keywordizing keys) and call `on-success`

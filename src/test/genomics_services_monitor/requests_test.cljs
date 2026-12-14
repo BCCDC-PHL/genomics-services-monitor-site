@@ -1,5 +1,5 @@
 (ns genomics-services-monitor.requests-test
-  (:require [cljs.test :refer-macros [deftest is testing]]
+  (:require [cljs.test :refer-macros [deftest is testing async]]
             [genomics-services-monitor.requests :as requests]))
 
 (deftest http-result-test
@@ -75,6 +75,27 @@
   (is (requests/loading? db-state {:kind :services :account #{"R1" "R2"}}))
   (is (not (requests/loading? db-state {:kind :services :account #{"R2"}})))
   (is (not (requests/loading? db-state {:kind :log}))))
+
+(deftest local-source-test
+  (async done
+    (let [db (atom {})
+          loaded (atom nil)]
+      (reset! requests/local-source (fn [url]
+                                      (case url
+                                        "data/a.json" {:status 200 :body [{:x 1}]}
+                                        {:status 404})))
+      (-> (js/Promise.all
+           #js [(requests/fetch-json! db "data/a.json" {:label "a" :valid? sequential?
+                                                        :on-success #(reset! loaded %)})
+                (requests/fetch-json! db "data/b.json" {:label "b" :optional? true})])
+          (.then (fn [[a b]]
+                   (is (= :ok (:status a)))
+                   (is (= [{:x 1}] @loaded))
+                   (is (= {:status :missing} b))
+                   (is (= :ok (get-in @db [:requests "data/a.json" :status])))))
+          (.finally (fn []
+                      (reset! requests/local-source nil)
+                      (done)))))))
 
 (deftest parse-jsonl-test
   (testing "one value per line, keywordized"

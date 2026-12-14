@@ -8,6 +8,8 @@
     "dev": "clojure -M:dev -m shadow.cljs.devtools.cli watch app",
     "dev:data": "bb scripts/generate-dev-data.clj --watch",
     "release": "clojure -M:dev -m shadow.cljs.devtools.cli release app",
+    "release:demo": "clojure -M:dev -m shadow.cljs.devtools.cli release demo",
+    "build:demo": "bash scripts/build-demo.sh",
     "clean": "rm -rf resources/public/js target/test/*",
     "test": "clojure -M:dev:test -m shadow.cljs.devtools.cli compile test && node target/test/test.js",
     "test:watch": "clojure -M:dev:test -m shadow.cljs.devtools.cli watch test",

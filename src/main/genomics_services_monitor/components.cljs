@@ -107,6 +107,18 @@
     status
     [:img {:src "images/logo.svg" :alt "Logo" :height "48px"}]]])
 
+;; Demo
+
+(defn demo-banner
+  "Says that the page is a demo, with made-up data, and links to the code."
+  [{:keys [repo-url collector-url]}]
+  [:div.demo-banner {:role "note"}
+   [:strong "Demo: "]
+   "these services and their data are made up, and generated in your browser as the "
+   [:a {:href collector-url :target "_blank" :rel "noopener noreferrer"} "collector"]
+   " would write them on a real server. "
+   [:a {:href repo-url :target "_blank" :rel "noopener noreferrer"} "Source on GitHub"]])
+
 ;; Errors
 
 (defn error-banner
@@ -468,7 +480,7 @@
                                            :value (js/Date. m)
                                            :stroke (palette :red)
                                            :lineDash [3 3]
-                                           :label {:text marker-label :position "top" :fontSize 10}})}
+                                           :label {:text marker-label :placement "top" :fontSize 10}})}
                         :y (cond-> {:type "number" :position "left" :min 0}
                              y-max (assoc :max y-max))}}}]]))
 
