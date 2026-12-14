@@ -28,7 +28,7 @@
                             :bottom-tab :log
                             :history-hours 6})))
 
-(def app-version "v0.5.0")
+(def app-version "v0.6.0")
 
 (def config-url "data/config.json")
 
