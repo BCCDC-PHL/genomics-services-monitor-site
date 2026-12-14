@@ -1,5 +1,6 @@
 (ns genomics-services-monitor.core-test
   (:require [cljs.test :refer-macros [deftest is testing]]
+            [clojure.string :as str]
             [genomics-services-monitor.components :as c]
             [genomics-services-monitor.core :as core]))
 
@@ -151,3 +152,34 @@
     (is (= (:red c/palette) (color "inactive")))
     (is (= (:blue c/palette) (color "activating")))
     (is (= (:yellow c/palette) (color "unknown")))))
+
+(deftest check-error-message-test
+  (let [service {:check_error "Failed to connect to bus"
+                 :timestamp_check_failed "2026-01-01 12:03:00"
+                 :timestamp_checked "2026-01-01 12:00:00"}]
+    (testing "a recent failure: the state shown is the last known one"
+      (is (= (str "The collector couldn't check this service (last tried 2026-01-01 12:03:00):\n"
+                  "Failed to connect to bus\n\n"
+                  "Showing its state from the last successful check, at 2026-01-01 12:00:00.")
+             (core/check-error-message service false))))
+    (testing "once stale, the state is unknown"
+      (is (str/ends-with? (core/check-error-message service true)
+                          "Its state is unknown: it was last checked successfully at 2026-01-01 12:00:00.")))
+    (testing "never checked successfully"
+      (is (str/ends-with? (core/check-error-message (dissoc service :timestamp_checked) true)
+                          "It hasn't been checked successfully yet.")))
+    (testing "no error, no message"
+      (is (nil? (core/check-error-message (dissoc service :check_error) false)))
+      (is (nil? (core/check-error-message (assoc service :check_error "") false))))))
+
+(deftest service-row-check-error-test
+  (let [db-state {:current-time-ms (ms "2026-01-01 12:04:00")
+                  :max-time-since-last-checked-seconds 300
+                  :max-time-since-last-active-seconds 300}
+        row (core/service-row db-state {:account "a" :service_name "s" :active_state "active"
+                                        :timestamp_checked "2026-01-01 12:00:00"
+                                        :check_error "boom"})]
+    (testing "within the staleness window the last known state is kept"
+      (is (= "active" (:active_state row)))
+      (is (str/includes? (:check_error_message row) "boom")))
+    (is (nil? (:check_error_message (core/service-row db-state {:account "a" :service_name "s"}))))))

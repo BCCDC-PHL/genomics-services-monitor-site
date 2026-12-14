@@ -17,8 +17,9 @@
 ;; planned version column.
 ;;
 ;; The services cover each state the UI handles: active, inactive,
-;; failed, activating, an idle service, a service the collector has stopped
-;; checking, one with no version and one with no log file. Logs come in
+;; failed, activating, an idle service, two whose checks are failing
+;; (one recently, one for long enough that it's shown as unknown), one
+;; with no version and one with no log file. Logs come in
 ;; the two formats the services use. Newer services (JSONFormatter in
 ;; logging_config.py) sometimes log a plain-string message, add an
 ;; `exception` traceback to some errors and occasionally an extra= field.
@@ -77,7 +78,9 @@
 (def services
   "Each service's state. Times are minutes before now. :checked nil means
   the collector checks it on every write; a number means it stopped
-  checking that long ago."
+  checking that long ago. :check-error means the collector is trying but
+  its checks fail, so it writes check_error with the time of the failed
+  attempt (and leaves timestamp_checked alone)."
   [{:account "analysis" :service_name "auto-fastq-symlink" :version "0.1.1"
     :active_state "active" :started (* 60 24 3) :last-active 0}
    {:account "analysis" :service_name "auto-irida-upload-staging" :version "1.0.0"
@@ -87,24 +90,28 @@
    {:account "analysis" :service_name "sequencing-runs-collector" :old-style? true :version "0.2.0"
     :active_state "inactive" :started (* 60 24 30) :last-active (* 60 24 2)}
    {:account "analysis" :service_name "routine-sequence-qc-collector" :version nil
-    :active_state "active" :started (* 60 24 40) :last-active 3 :no-log? true}
+    :active_state "active" :started (* 60 24 40) :last-active 3 :no-log? true
+    :checked 2 :check-error "Failed to get properties: Connection timed out"}
    {:account "sequencing" :service_name "illumina-uploader" :old-style? true :version "0.9.0"
     :active_state "active" :started (* 60 24 6) :last-active 1}
    {:account "sequencing" :service_name "nanopore-uploader" :version "0.3.2"
     :active_state "activating" :started 0 :last-active 0}
    {:account "sequencing" :service_name "sequence-data-submission-service" :old-style? true :version "0.4.1"
-    :active_state "active" :started (* 60 24 9) :last-active 90 :checked 45}])
+    :active_state "active" :started (* 60 24 9) :last-active 90 :checked 45
+    :check-error "Failed to connect to bus: No such file or directory"}])
 
 (def sub-states
   "A plausible systemd SubState for each ActiveState."
   {"active" "running" "inactive" "dead" "failed" "failed" "activating" "start"})
 
-(defn service-record [t {:keys [service_name active_state version started last-active checked] :as s}]
+(defn service-record [t {:keys [service_name active_state version started last-active checked check-error] :as s}]
   (-> s
       (select-keys [:service_name :account :active_state])
       (assoc :service_id (str service_name ".service")
              :sub_state (sub-states active_state))
       (cond-> version (assoc :version version))
+      (cond-> check-error (assoc :check_error check-error
+                                 :timestamp_check_failed (service-ts t)))
       (assoc :timestamp_started (service-ts (minutes-ago t started))
              :timestamp_checked (service-ts (minutes-ago t (or checked 0)))
              :timestamp_last_active (service-ts (minutes-ago t last-active)))))

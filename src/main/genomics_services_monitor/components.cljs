@@ -209,6 +209,18 @@
     "unknown" (background :yellow)
     (background :grey)))
 
+(defn- status-cell-renderer
+  "The service's state, with a warning marker when the collector's last
+  check of it failed. Hovering the cell explains the failure."
+  [^js params]
+  (let [message (some-> params .-data .-check_error_message)]
+    (r/as-element
+     [:span.status-cell {:title message}
+      (.-value params)
+      (when message
+        [:span.check-error-marker {:aria-label "The last check of this service failed"}
+         "\u26a0"])])))
+
 (def services-table-column-defs
   [{:field "service_name"
     :headerName "Service Name"
@@ -220,7 +232,8 @@
    {:field "active_state"
     :headerName "Service Status"
     :minWidth 180
-    :cellStyle active-state-style}
+    :cellStyle active-state-style
+    :cellRenderer status-cell-renderer}
    {:field "timestamp_started"
     :headerName "Timestamp Started"
     :minWidth 180}
