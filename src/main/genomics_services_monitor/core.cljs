@@ -5,7 +5,9 @@
             [ag-grid-community :refer [ModuleRegistry AllCommunityModule]]
             [goog.crypt]
             [goog.crypt.Md5]
+            [ag-charts-community :as ag-charts-community]
             [genomics-services-monitor.components :as c]
+            [genomics-services-monitor.history :as history]
             [genomics-services-monitor.requests :as requests]))
 
 (def default-config
@@ -18,7 +20,12 @@
 (defonce db (r/atom (merge default-config
                            {:current-time-ms (.getTime (js/Date.))
                             :services-by-account {}
-                            :logs-by-service-by-account {}})))
+                            :logs-by-service-by-account {}
+                            :metrics-by-service-by-account {}
+                            :host-metrics []
+                            ;; Which tab the bottom panel shows: :log or :resources
+                            :bottom-tab :log
+                            :history-hours 6})))
 
 (def app-version "v0.5.0")
 
@@ -65,8 +72,10 @@
   [{:keys [accounts
            refresh_rate_ms
            max_time_since_last_checked_seconds
-           max_time_since_last_active_seconds]}]
+           max_time_since_last_active_seconds
+           host_metrics_account]}]
   (cond-> {}
+    (string? host_metrics_account) (assoc :host-metrics-account host_metrics_account)
     (sequential? accounts) (assoc :accounts (mapv str accounts))
     (and (number? refresh_rate_ms) (pos? refresh_rate_ms)) (assoc :refresh-rate-ms refresh_rate_ms)
     (number? max_time_since_last_checked_seconds) (assoc :max-time-since-last-checked-seconds max_time_since_last_checked_seconds)
@@ -112,6 +121,46 @@
                          :tags {:kind :log :account account :service-name service-name}
                          :on-success #(swap! db assoc-in [:logs-by-service-by-account account service-name] %)}))
 
+(defn metrics-url
+  "Where the collector writes a service's resource usage history, as JSON
+  Lines. With `old?`, where versions before that wrote it as a JSON list."
+  ([account service-name] (metrics-url account service-name false))
+  ([account service-name old?]
+   (str "data/metrics/" account "/" service-name "_metrics.json" (when-not old? "l"))))
+
+(defn host-metrics-url
+  "Where the collector writes the host's resource usage history (see
+  metrics-url)."
+  ([account] (host-metrics-url account false))
+  ([account old?]
+   (str "data/metrics/" account "/host_metrics.json" (when-not old? "l"))))
+
+(defn load-service-metrics
+  "Load a service's resource usage history and store it in the db. Older
+  collectors don't write one, so a missing file isn't an error."
+  [account service-name]
+  (requests/fetch-json! db (metrics-url account service-name)
+                        {:label (str "resource history for " service-name " (" account ")")
+                         :format :jsonl
+                         :fallback-url (metrics-url account service-name true)
+                         :valid? records?
+                         :optional? true
+                         :tags {:kind :metrics :account account :service-name service-name}
+                         :on-success #(swap! db assoc-in [:metrics-by-service-by-account account service-name] %)}))
+
+(defn load-host-metrics
+  "Load the host's resource usage history, from the account configured as
+  host_metrics_account, and store it in the db."
+  [account]
+  (requests/fetch-json! db (host-metrics-url account)
+                        {:label (str "host resource history (" account ")")
+                         :format :jsonl
+                         :fallback-url (host-metrics-url account true)
+                         :valid? records?
+                         :optional? true
+                         :tags {:kind :host-metrics}
+                         :on-success #(swap! db assoc :host-metrics %)}))
+
 (defn ^:async poll!
   "Call `f` (which returns a promise), wait for it, then sleep for the
   configured refresh rate, forever. Errors are recorded by the requests
@@ -130,13 +179,24 @@
   (swap! db assoc :current-time-ms (.getTime (js/Date.)))
   (js/Promise.all (into-array (map load-services (:accounts @db)))))
 
-(defn refresh-selected-log
-  "Reload the log of the selected service, if there is one."
+(defn load-selected-service
+  "Load what the bottom panel shows for the selected service: its log, or
+  on the Resource usage tab its history and the host's. The histories can
+  be a few hundred KB, so they're only fetched while that tab is open."
   []
-  (let [{:keys [selected-service-account selected-service-name]} @db]
-    (if (and selected-service-account selected-service-name)
-      (load-service-log selected-service-account selected-service-name)
-      (js/Promise.resolve nil))))
+  (let [{:keys [selected-service-account selected-service-name bottom-tab host-metrics-account]} @db
+        selected? (and selected-service-account selected-service-name)]
+    (js/Promise.all
+     (into-array
+      (cond-> []
+        (and selected? (= :log bottom-tab))
+        (conj (load-service-log selected-service-account selected-service-name))
+
+        (and selected? (= :resources bottom-tab))
+        (conj (load-service-metrics selected-service-account selected-service-name))
+
+        (and host-metrics-account (= :resources bottom-tab))
+        (conj (load-host-metrics host-metrics-account)))))))
 
 ;;
 ;; Row data for tables
@@ -308,7 +368,7 @@
                :selected-service-name service_name
                :selected-service-account account
                :selected-log-row-id nil)
-        (load-service-log account service_name)))))
+        (load-selected-service)))))
 
 (defn restore-service-selection
   "Select the service recorded in the db once the services grid has rows.
@@ -359,6 +419,52 @@
      :max-fetch-age-ms (* 3 (:refresh-rate-ms db-state))
      :max-collector-age-ms (* 1000 (:max-time-since-last-checked-seconds db-state))}))
 
+(defn select-bottom-tab! [tab]
+  (swap! db assoc :bottom-tab tab)
+  (load-selected-service))
+
+(defn select-history-hours! [hours]
+  (swap! db assoc :history-hours hours))
+
+;;
+;; Resource usage charts
+;;
+
+(defn resource-usage-props
+  "Props for components/resource-usage."
+  [db-state]
+  (let [{:keys [selected-service-account selected-service-name history-hours
+                host-metrics-account host-metrics current-time-ms]} db-state
+        now current-time-ms
+        samples (get-in db-state [:metrics-by-service-by-account selected-service-account selected-service-name])
+        metrics-status (when selected-service-name
+                         (requests/request-status db-state (metrics-url selected-service-account selected-service-name)))
+        host-status (when host-metrics-account
+                      (requests/request-status db-state (host-metrics-url host-metrics-account)))]
+    {:hours history-hours
+     :hour-options [1 6 24]
+     :on-select-hours select-history-hours!
+     :window [(- now (* history-hours 3600 1000)) now]
+     :service-name selected-service-name
+     :service-points (history/service-points samples now history-hours)
+     :restart-times (history/restart-times samples now history-hours)
+     :service-message (cond
+                        (not selected-service-name) "Select a service to see its history"
+                        (= :loading metrics-status) "Loading…"
+                        (= :missing metrics-status) (str "No history recorded for " selected-service-name)
+                        (= :error metrics-status) "The history couldn't be loaded (see the message above)"
+                        (empty? (history/in-window samples now history-hours))
+                        (str "No samples for " selected-service-name " in the last " history-hours " h"))
+     :host-points (history/host-points host-metrics now history-hours)
+     :cpus (history/latest-cpus host-metrics)
+     :host-message (cond
+                     (not host-metrics-account) "Host figures aren't configured (see host_metrics_account in data/config.json)"
+                     (= :loading host-status) "Loading…"
+                     (= :missing host-status) "No host history recorded (run one collector with --host-metrics)"
+                     (= :error host-status) "The host history couldn't be loaded (see the message above)"
+                     (empty? (history/in-window host-metrics now history-hours))
+                     (str "No host samples in the last " history-hours " h"))}))
+
 (defn dismiss-error! [url]
   (swap! db requests/dismiss url))
 
@@ -367,8 +473,9 @@
 ;;
 ;; The page is a flex column (.app in style.css): the header and any error
 ;; banner take the height they need and .app-body fills the rest. Inside the
-;; body, resizable panels put the services table on top, with the selected
-;; service's log and the selected entry's message side by side beneath it.
+;; body, resizable panels put the services table on top. Beneath it, tabs
+;; switch between the selected service's log (with the selected entry's
+;; message beside it) and charts of its resource usage and the host's.
 ;; Each panel has its own error boundary, so a rendering bug in one leaves
 ;; the others working.
 
@@ -393,20 +500,28 @@
 
        [c/resize-handle]
 
-       [c/panel {:id "logs" :minSize "15"}
-        [c/panel-group {:orientation "horizontal"}
-         [c/panel {:id "log-entries" :defaultSize "50" :minSize "20"}
-          [c/error-boundary
-           [c/logs-table {:row-data (logs-row-data db-state)
-                          :loading? (logs-loading? db-state)
-                          :no-rows-message (logs-no-rows-message db-state)
-                          :on-selection-changed log-selected}]]]
-         [c/resize-handle]
-         [c/panel {:id "message" :minSize "15"}
-          [c/error-boundary
-           (let [entry (selected-log-entry db-state)]
-             [c/log-entry-view {:entry entry
-                                :extra-fields (extra-fields entry)}])]]]]]]]))
+       [c/panel {:id "details" :minSize "15"}
+        [c/tabs {:selected (:bottom-tab db-state)
+                 :on-select select-bottom-tab!
+                 :tabs [[:log "Log"] [:resources "Resource usage"]]}
+         (case (:bottom-tab db-state)
+           :resources
+           [c/error-boundary
+            [c/resource-usage (resource-usage-props db-state)]]
+
+           [c/panel-group {:orientation "horizontal"}
+            [c/panel {:id "log-entries" :defaultSize "50" :minSize "20"}
+             [c/error-boundary
+              [c/logs-table {:row-data (logs-row-data db-state)
+                             :loading? (logs-loading? db-state)
+                             :no-rows-message (logs-no-rows-message db-state)
+                             :on-selection-changed log-selected}]]]
+            [c/resize-handle]
+            [c/panel {:id "message" :minSize "15"}
+             [c/error-boundary
+              (let [entry (selected-log-entry db-state)]
+                [c/log-entry-view {:entry entry
+                                   :extra-fields (extra-fields entry)}])]]])]]]]]))
 
 ;;
 
@@ -430,10 +545,11 @@
   "Exported entry point called by shadow-cljs on page load."
   []
   (.registerModules ModuleRegistry #js [AllCommunityModule])
+  (.registerModules ag-charts-community/ModuleRegistry #js [ag-charts-community/AllCommunityModule])
   (render)
   (await (load-config))
   (poll! refresh-services)
-  (poll! refresh-selected-log))
+  (poll! load-selected-service))
 
 (comment
   @db

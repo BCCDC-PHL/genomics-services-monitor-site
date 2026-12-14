@@ -21,7 +21,8 @@
 ;; (one recently, one for long enough that it's shown as unknown), one
 ;; with no version and one with no log file. Running services have CPU and
 ;; memory figures, as the collector reads them from /proc on cgroups v1, and
-;; a couple have been restarted by systemd. Logs come in
+;; a couple have been restarted by systemd. There's also 24 hours of
+;; resource usage history per service and for the host (see below). Logs come in
 ;; the two formats the services use. Newer services (JSONFormatter in
 ;; logging_config.py) sometimes log a plain-string message, add an
 ;; `exception` traceback to some errors and occasionally an extra= field.
@@ -83,20 +84,22 @@
   checking that long ago. :check-error means the collector is trying but
   its checks fail, so it writes check_error with the time of the failed
   attempt (and leaves timestamp_checked alone)."
-  [{:account "analysis" :service_name "auto-fastq-symlink" :version "0.1.1" :usage [62 0.4 1 2]
+  [{:account "analysis" :service_name "auto-fastq-symlink" :version "0.1.1" :usage [62 0.4 1 2] :pattern :periodic
     :active_state "active" :started (* 60 24 3) :last-active 0}
    {:account "analysis" :service_name "auto-irida-upload-staging" :version "1.0.0" :usage [85 0.1 1 3]
     :active_state "active" :started (* 60 24 12) :last-active 25}
    {:account "analysis" :service_name "auto-nanopore-run-qc-check" :version "0.1.0" :restarts 3
+    :usage [300 60 2 12] :pattern :leak :restart-at [260 150]
     :active_state "failed" :started (* 60 5) :last-active 47}
    {:account "analysis" :service_name "sequencing-runs-collector" :old-style? true :version "0.2.0"
     :active_state "inactive" :started (* 60 24 30) :last-active (* 60 24 2)}
    {:account "analysis" :service_name "routine-sequence-qc-collector" :version nil :usage [140 2.5 2 6]
     :active_state "active" :started (* 60 24 40) :last-active 3 :no-log? true
     :checked 2 :check-error "Failed to get properties: Connection timed out"}
-   {:account "sequencing" :service_name "illumina-uploader" :old-style? true :version "0.9.0" :usage [210 35 3 9]
+   {:account "sequencing" :service_name "illumina-uploader" :old-style? true :version "0.9.0" :usage [210 35 3 9] :pattern :bursty
     :active_state "active" :started (* 60 24 6) :last-active 1}
    {:account "sequencing" :service_name "nanopore-uploader" :version "0.3.2" :usage [1150 140 6 70] :restarts 1
+    :pattern :sawtooth :history-start (* 60 24) :restart-at [190]
     :active_state "activating" :started 0 :last-active 0}
    {:account "sequencing" :service_name "sequence-data-submission-service" :old-style? true :version "0.4.1" :usage [95 0.2 1 2]
     :active_state "active" :started (* 60 24 9) :last-active 90 :checked 45
@@ -231,6 +234,156 @@ ZeroDivisionError: division by zero")
       (= "failed" active_state) (conj (crash-entry (minutes-ago t last-active) s)))))
 
 ;;
+;; Resource usage history
+;;
+;; What the collector writes to metrics/<account>/: a sample a minute for
+;; each running service over the last 24 hours, and one for the host. The
+;; services' figures follow a :pattern, and the host's are their sum plus a
+;; baseline. There's a half-hour collector outage (no samples at all), the
+;; failed service's memory climbs until it crashes, and :restart-at marks
+;; restarts (minutes ago) by changing the main PID.
+
+(def history-minutes (* 60 24))
+(def outage-minutes
+  "A gap in every history, as if the collector was stopped."
+  [390 420])
+
+(defn history-range
+  "[from to] minutes ago that a service has samples for."
+  [{:keys [active_state started last-active checked history-start]}]
+  [(or history-start (min started history-minutes))
+   (cond
+     (= "failed" active_state) last-active
+     checked checked
+     :else 0)])
+
+(defn sampled-at?
+  "True if a service (or the host, for nil) has a sample `m` minutes ago."
+  [s m]
+  (let [[outage-from outage-to] outage-minutes]
+    (and (not (<= outage-from m outage-to))
+         (or (nil? s)
+             (and (:usage s)
+                  (not= "inactive" (:active_state s))
+                  (let [[from to] (history-range s)]
+                    (<= to m from)))))))
+
+(defn noise [spread] (+ (- 1 spread) (* 2 spread (.nextDouble rng))))
+
+(defn usage-at
+  "[memory-mb cpu-percent] for a service `m` minutes ago."
+  [{:keys [usage pattern last-active]} m]
+  (let [[memory-mb cpu] usage
+        wave (Math/sin (/ (* 2 Math/PI m) 360))]
+    (case pattern
+      ;; Scans every 15 minutes
+      :periodic [(* memory-mb (noise 0.03))
+                 (if (< (mod m 15) 2) (* 40 (noise 0.3)) (* cpu (noise 0.5)))]
+      ;; Uploads come in bursts
+      :bursty (let [busy? (> (Math/sin (/ m 37.0)) 0.4)]
+                [(* memory-mb (if busy? 1.6 1.0) (noise 0.03))
+                 (if busy? (* 90 (noise 0.3)) (* 2 (noise 0.5)))])
+      ;; Memory builds up over each two-hour run, then drops
+      :sawtooth [(* memory-mb (+ 0.6 (* 0.6 (/ (mod (- history-minutes m) 120) 120.0))) (noise 0.02))
+                 (* cpu (+ 0.7 (* 0.3 wave)) (noise 0.2))]
+      ;; Memory climbs steadily until the service fails
+      :leak (let [since-start (- 300 m)]
+              [(* memory-mb (+ 1 (* 9 (/ (max 0 since-start) (- 300 last-active)))) (noise 0.02))
+               (* cpu (noise 0.3))])
+      [(* memory-mb (+ 1 (* 0.03 wave)) (noise 0.02))
+       (* cpu (noise 0.5))])))
+
+(defn main-pid-at [{:keys [service_name restart-at]} m]
+  (+ 1000 (mod (Math/abs (hash service_name)) 30000)
+     (count (filter #(< m %) restart-at))))
+
+(defn round-1 [x] (/ (Math/round (* 10.0 x)) 10.0))
+
+(defn service-sample [t s m]
+  (let [[memory-mb cpu] (usage-at s m)]
+    {:timestamp (service-ts (minutes-ago t m))
+     :memory_bytes (long (* memory-mb 1024 1024))
+     :cpu_percent (round-1 cpu)
+     :tasks (nth (:usage s) 3)
+     :main_pid (main-pid-at s m)}))
+
+(def gib (* 1024 1024 1024))
+(def host-cpus 16)
+
+(defn host-sample [t m]
+  (let [running (filter #(sampled-at? % m) services)
+        usages (map #(usage-at % m) running)
+        services-mb (reduce + (map first usages))
+        services-cpu (reduce + (map second usages))
+        total (* 64 gib)
+        used (+ (* 9 gib) (* services-mb 1024 1024) (* 2 gib (Math/sin (/ m 200.0))))
+        leak-mb (or (some (fn [[s [mb _]]] (when (= :leak (:pattern s)) mb))
+                          (map vector running usages))
+                    0)
+        swap-used (* 1024 1024 (+ 120 (max 0 (* 0.5 (- leak-mb 2000)))))
+        cpu-percent (min 100 (* (+ 3 (/ services-cpu host-cpus)) (noise 0.15)))
+        ticks-per-minute (* host-cpus 100 60)
+        elapsed (- history-minutes m)]
+    {:timestamp (service-ts (minutes-ago t m))
+     :memory_total_bytes total
+     :memory_available_bytes (long (- total used))
+     :swap_total_bytes (* 8 gib)
+     :swap_free_bytes (long (- (* 8 gib) swap-used))
+     :load_1 (round-1 (* (/ cpu-percent 100) host-cpus 1.15 (noise 0.1)))
+     :load_5 (round-1 (* (/ cpu-percent 100) host-cpus 1.1))
+     :load_15 (round-1 (* (/ cpu-percent 100) host-cpus 1.05))
+     :cpus host-cpus
+     :cpu_busy_ticks (long (* elapsed ticks-per-minute 0.08))
+     :cpu_total_ticks (long (* elapsed ticks-per-minute))
+     :cpu_percent (round-1 cpu-percent)}))
+
+(defn metrics-path [account file-name]
+  (str data-dir "/metrics/" account "/" file-name))
+
+(defn jsonl [samples]
+  (apply str (map #(str (json/generate-string %) "\n") samples)))
+
+(defn write-jsonl! [path samples]
+  (io/make-parents path)
+  (spit path (jsonl samples)))
+
+(defn write-metrics!
+  "Write 24 hours of history for every service and the host."
+  [t]
+  (doseq [s services
+          :let [samples (vec (for [m (range history-minutes -1 -1)
+                                   :when (sampled-at? s m)]
+                               (service-sample t s m)))]
+          :when (seq samples)]
+    (write-jsonl! (metrics-path (:account s) (str (:service_name s) "_metrics.jsonl")) samples))
+  (write-jsonl! (metrics-path "analysis" "host_metrics.jsonl")
+                       (vec (for [m (range history-minutes -1 -1)
+                                  :when (sampled-at? nil m)]
+                              (host-sample t m)))))
+
+(defn append-sample!
+  "Add a sample to the end of a history file, as the collector does. (It
+  also drops old samples about once an hour, which doesn't matter here.)"
+  [path sample _t]
+  (io/make-parents path)
+  (spit path (jsonl [sample]) :append true))
+
+(def last-sample-at (atom nil))
+
+(defn record-metrics!
+  "Once a minute, like the collector, add a sample for each service that's
+  still running and for the host."
+  [t]
+  (when (or (nil? @last-sample-at)
+            (>= (.getSeconds (java.time.Duration/between @last-sample-at t)) 60))
+    (reset! last-sample-at t)
+    (doseq [s services
+            :when (and (sampled-at? s 0) (zero? (second (history-range s))))]
+      (append-sample! (metrics-path (:account s) (str (:service_name s) "_metrics.jsonl"))
+                      (service-sample t s 0) t))
+    (append-sample! (metrics-path "analysis" "host_metrics.jsonl") (host-sample t 0) t)))
+
+;;
 ;; Writing
 ;;
 
@@ -253,7 +406,8 @@ ZeroDivisionError: division by zero")
                {:accounts (cond-> (vec (accounts)) errors? (conj "gpu"))
                 :refresh_rate_ms 10000
                 :max_time_since_last_checked_seconds 300
-                :max_time_since_last_active_seconds 300}))
+                :max_time_since_last_active_seconds 300
+                :host_metrics_account "analysis"}))
 
 (defn write-services! [t]
   (doseq [account (accounts)]
@@ -281,6 +435,7 @@ ZeroDivisionError: division by zero")
   "One collector pass: re-check every service and let the busy ones log."
   [t]
   (write-services! t)
+  (record-metrics! t)
   (doseq [s (logged-services)
           ;; Leave the deliberately broken log broken.
           :when (and (not (and errors? (= s (first services)))) (#{"active" "activating"} (:active_state s))
@@ -293,6 +448,8 @@ ZeroDivisionError: division by zero")
   (write-config!)
   (write-services! t)
   (write-logs! t)
+  (write-metrics! t)
+  (reset! last-sample-at t)
   (println "Wrote seed data to" data-dir
            (str "(" (count services) " services across " (count (accounts)) " accounts"
                 (when errors? ", plus files that fail to load") ")")))

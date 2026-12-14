@@ -75,3 +75,11 @@
   (is (requests/loading? db-state {:kind :services :account #{"R1" "R2"}}))
   (is (not (requests/loading? db-state {:kind :services :account #{"R2"}})))
   (is (not (requests/loading? db-state {:kind :log}))))
+
+(deftest parse-jsonl-test
+  (testing "one value per line, keywordized"
+    (is (= [{:a 1} {:a 2}] (requests/parse-jsonl "{\"a\":1}\n{\"a\":2}\n"))))
+  (testing "blank lines and a line cut short are skipped"
+    (is (= [{:a 1} {:a 2}] (requests/parse-jsonl "{\"a\":1}\n\n{\"a\":2}\n{\"a\":"))))
+  (testing "an empty file has no values"
+    (is (= [] (requests/parse-jsonl "")))))

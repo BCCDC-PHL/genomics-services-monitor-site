@@ -206,6 +206,126 @@ html, body, #app {
   font-weight: bold;
 }
 
+/* Tabs (see components/tabs): a bar of tabs, with the content filling
+   the rest of the panel. */
+.tabs {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.tab-bar {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid #babfc7;
+  font-family: Arial, sans-serif;
+}
+
+.tab {
+  padding: 4px 12px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 3px 3px 0 0;
+  background: none;
+  font-size: 13px;
+  color: #555;
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--brand-color);
+}
+
+.tab.selected {
+  border-color: #babfc7;
+  background-color: #fff;
+  color: var(--brand-color);
+  font-weight: bold;
+  margin-bottom: -1px;
+}
+
+.tab-content {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* Resource usage: a toolbar, then the service's charts beside the
+   host's, each column split evenly between its charts. */
+.resource-usage {
+  box-sizing: border-box;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 4px;
+  font-family: Arial, sans-serif;
+}
+
+.resource-usage-toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: #555;
+}
+
+.resource-usage-toolbar button {
+  padding: 1px 8px;
+  border: 1px solid #babfc7;
+  border-radius: 3px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.resource-usage-toolbar button.selected {
+  border-color: var(--brand-color);
+  background-color: var(--brand-color);
+  color: #fff;
+}
+
+.resource-usage-note {
+  margin-left: 1em;
+  color: #999;
+}
+
+.resource-usage-charts {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  gap: 8px;
+}
+
+.resource-usage-column {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.resource-usage-column h3 {
+  flex: 0 0 auto;
+  margin: 0 0 2px;
+  font-size: 13px;
+  color: var(--brand-color);
+}
+
+.history-chart {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.history-chart-message {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: #555;
+  border: 1px dashed #d0d0d0;
+}
+
 /* Log levels and message */
 
 .colored-tag {

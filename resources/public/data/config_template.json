@@ -4,5 +4,6 @@
     ],
     "refresh_rate_ms": 10000,
     "max_time_since_last_checked_seconds": 300,
-    "max_time_since_last_active_seconds": 300
+    "max_time_since_last_active_seconds": 300,
+    "host_metrics_account": "analysis"
 }

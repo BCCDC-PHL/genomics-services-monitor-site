@@ -20,7 +20,7 @@ The site reads its data from `resources/public/data`, which isn't checked in. To
 npm run dev:data
 ```
 
-This writes `config.json`, a services file per account and a log per service, then keeps them up to date every 10 seconds the way the real collector does (timestamps are relative to now, so data written once turns stale after 5 minutes). Run `bb scripts/generate-dev-data.clj` to write the data once, or add `--errors` to include files that fail to load.
+This writes `config.json`, a services file per account, a log per service and 24 hours of resource usage history per service and for the host, then keeps them up to date every 10 seconds the way the real collector does (timestamps are relative to now, so data written once turns stale after 5 minutes). Run `bb scripts/generate-dev-data.clj` to write the data once, or add `--errors` to include files that fail to load.
 
 ### Emacs - CIDER
 [CIDER](https://cider.mx/) is a clojure(script) development environment for [Emacs](https://www.gnu.org/software/emacs/). To install CIDER, first add the [MELPA](https://melpa.org/#/getting-started) package archive to your Emacs installation. Then install CIDER as follows:
