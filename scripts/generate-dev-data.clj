@@ -48,14 +48,14 @@
       (ZoneId/systemDefault)))
 
 (defn write-file!
-  "Write one file of the data: metrics compactly (they're large), the rest
-  pretty-printed like the collector's."
+  "Write one file of the data: resource usage histories as JSON Lines, the
+  rest pretty-printed JSON, like the collector's."
   [path contents]
   (let [file (io/file data-dir path)]
     (io/make-parents file)
     (spit file (or (demo-data/raw-text contents)
-                   (if (str/starts-with? path "metrics/")
-                     (json/generate-string contents)
+                   (if (str/ends-with? path ".jsonl")
+                     (apply str (map #(str (json/generate-string %) "\n") contents))
                      (json/generate-string contents {:pretty true}))))))
 
 (defn write-changed!

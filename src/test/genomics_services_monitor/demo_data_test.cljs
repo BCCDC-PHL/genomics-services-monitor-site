@@ -17,7 +17,7 @@
       (is (= ["analysis" "sequencing"] (:accounts (get files "config.json"))))
       (is (core/records? (get files "analysis_services.json")))
       (is (core/records? (get files "logs/analysis/auto-fastq-symlink_log.json")))
-      (is (core/records? (get files "metrics/analysis/host_metrics.json"))))
+      (is (core/records? (get files "metrics/analysis/host_metrics.jsonl"))))
     (testing "every service is listed once, under its account"
       (is (= (count demo-data/services)
              (+ (count (get files "analysis_services.json"))
@@ -36,7 +36,7 @@
         (is (= "active" (:active_state row)))
         (is (false? (:timestamp_checked_stale row)))))
     (testing "24 hours of history, with the outage as a gap"
-      (let [points (history/host-points (get files "metrics/analysis/host_metrics.json") now 24)]
+      (let [points (history/host-points (get files "metrics/analysis/host_metrics.jsonl") now 24)]
         (is (< 1300 (count points)))
         (is (some #(= [:time] (keys %)) points))))))
 
@@ -48,11 +48,11 @@
       (is (= (demo-data/service-ts later)
              (:timestamp_checked (first (get-in ticked [:files "analysis_services.json"]))))))
     (testing "no history sample until a minute has passed"
-      (is (identical? (get-in state [:files "metrics/analysis/host_metrics.json"])
-                      (get-in ticked [:files "metrics/analysis/host_metrics.json"]))))
+      (is (identical? (get-in state [:files "metrics/analysis/host_metrics.jsonl"])
+                      (get-in ticked [:files "metrics/analysis/host_metrics.jsonl"]))))
     (testing "a minute on, a new host sample"
       (let [a-minute-on (+ now 60000)
-            samples (get-in (demo-data/tick state a-minute-on {}) [:files "metrics/analysis/host_metrics.json"])]
+            samples (get-in (demo-data/tick state a-minute-on {}) [:files "metrics/analysis/host_metrics.jsonl"])]
         (is (= (demo-data/service-ts a-minute-on) (:timestamp (peek samples))))))))
 
 (deftest errors-test

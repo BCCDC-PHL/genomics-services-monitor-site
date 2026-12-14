@@ -387,8 +387,8 @@ ZeroDivisionError: division by zero")
 (defn config-path [] "config.json")
 (defn services-path [account] (str account "_services.json"))
 (defn log-path [{:keys [account service_name]}] (str "logs/" account "/" service_name "_log.json"))
-(defn metrics-path [{:keys [account service_name]}] (str "metrics/" account "/" service_name "_metrics.json"))
-(defn host-metrics-path [] (str "metrics/" host-metrics-account "/host_metrics.json"))
+(defn metrics-path [{:keys [account service_name]}] (str "metrics/" account "/" service_name "_metrics.jsonl"))
+(defn host-metrics-path [] (str "metrics/" host-metrics-account "/host_metrics.jsonl"))
 
 (defn raw
   "File contents that aren't JSON data, written as they are."

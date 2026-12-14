@@ -20,7 +20,8 @@
   load of a URL; later fetches keep the previous result and set
   `:refreshing?`, so tables and the error banner don't flicker on every
   poll. A dismissed error stays dismissed while the same URL keeps
-  failing, and is shown again if it fails after recovering.")
+  failing, and is shown again if it fails after recovering."
+  (:require [clojure.string :as str]))
 
 (def timeout-ms
   "Give up on a request after this long."
@@ -103,13 +104,26 @@
 (defonce local-source
   ;; When set (by the demo build), a function of a URL that returns
   ;; {:status 200 :body data} or {:status 404}, used in place of fetching.
+  ;; The data is already parsed, whatever the file's format.
   (atom nil))
 
-(defn ^:async get-json
-  "GET `url` and parse it as JSON. Returns {:http (see http-result)
-  :body data}, with :body only when the request succeeded. Throws on
-  network and parsing errors."
-  [url optional?]
+(defn parse-jsonl
+  "The values in JSON Lines `text`, keywordized. Lines that aren't valid
+  JSON are skipped: the last line may be cut short if it's read while
+  it's being written."
+  [text]
+  (into []
+        (keep (fn [line]
+                (when-not (str/blank? line)
+                  (try (js->clj (js/JSON.parse line) :keywordize-keys true)
+                       (catch :default _ nil)))))
+        (str/split-lines text)))
+
+(defn ^:async get-data
+  "GET `url` and parse it as `format` (:json or :jsonl). Returns {:http
+  (see http-result) :body data}, with :body only when the request
+  succeeded. Throws on network and parsing errors."
+  [url format optional?]
   (if-let [source @local-source]
     (let [{:keys [status body]} (source url)]
       {:http (http-result status "application/json" optional?)
@@ -121,7 +135,9 @@
                             optional?)]
       (if (= :ok (:status http))
         {:http http
-         :body (js->clj (await (.json response)) :keywordize-keys true)}
+         :body (if (= :jsonl format)
+                 (parse-jsonl (await (.text response)))
+                 (js->clj (await (.json response)) :keywordize-keys true))}
         {:http http}))))
 
 (defn ^:async fetch-json!
@@ -132,16 +148,25 @@
 
   Options:
     :label      human-readable name of what's being loaded (required)
+    :format     :json (the default) or :jsonl (JSON Lines: a vector of
+                the values on each line)
+    :fallback-url, :fallback-format
+                where to look if there's nothing at `url` (a 404), e.g.
+                for a file an earlier version of the collector wrote in
+                another format; the request is still recorded under `url`
     :on-success (fn [body]) called with the parsed data
     :valid?     predicate the parsed data must satisfy
     :optional?  true if a 404 just means there's no data
     :tags       extra data to store on the request, for filtering"
-  [db url {:keys [on-success valid? optional?] :as opts}]
+  [db url {:keys [on-success valid? optional? format fallback-url fallback-format] :as opts}]
   (swap! db update-in [:requests url] start-request
          (assoc opts :retry #(fetch-json! db url opts)))
   (let [result
         (try
-          (let [{:keys [http body]} (await (get-json url optional?))]
+          (let [response (await (get-data url (or format :json) (or optional? (some? fallback-url))))
+                {:keys [http body]} (if (and fallback-url (= :missing (get-in response [:http :status])))
+                                      (await (get-data fallback-url (or fallback-format :json) optional?))
+                                      response)]
             (if (not= :ok (:status http))
               http
               (or (check-body body valid?)
