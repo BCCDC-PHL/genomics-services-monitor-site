@@ -24,7 +24,9 @@
                 (count (get files "sequencing_services.json"))))))
     (testing "log entries are spread out, so they don't share timestamps"
       (let [entries (get files "logs/sequencing/nanopore-uploader_log.json")]
-        (is (< 50 (count (set (map :timestamp entries)))))))
+        ;; The number of entries is random, and two could land on the same
+        ;; millisecond, so compare with the count and allow a few repeats.
+        (is (< (* 0.9 (count entries)) (count (set (map :timestamp entries)))))))
     (testing "logs are capped like the collector's"
       (is (every? #(<= (count %) 100)
                   (keep (fn [[path data]] (when (re-find #"^logs/" path) data)) files))))
