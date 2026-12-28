@@ -153,6 +153,14 @@
     (is (= (:blue c/palette) (color "activating")))
     (is (= (:yellow c/palette) (color "unknown")))))
 
+(deftest flag-style-test
+  (let [style (c/flag-style "stale")
+        color #(some-> (style #js {:data %}) .-backgroundColor)]
+    (is (= (c/palette :red) (color #js {:stale true})))
+    (testing "an unflagged cell clears its background, since ag-grid ignores a nil style"
+      (is (= "" (color #js {:stale false})))
+      (is (= "" (color #js {}))))))
+
 (deftest check-error-message-test
   (let [service {:check_error "Failed to connect to bus"
                  :timestamp_check_failed "2026-01-01 12:03:00"

@@ -203,15 +203,19 @@
 (defn- background [color]
   #js {:backgroundColor (palette color)})
 
-(defn- flag-style
+(defn flag-style
   "Returns a cellStyle function that colours a cell red when the row's
   `flag-field` is true. The flags are computed into the row data (see
   genomics-services-monitor.core/service-row), so that ag-grid restyles a
-  cell when its row's staleness changes."
+  cell when its row's staleness changes.
+
+  An unflagged cell gets an explicitly empty background, not nil: ag-grid
+  ignores a nil style, which would leave a once-red cell red for good."
   [flag-field]
   (fn [^js params]
-    (when (some-> params .-data (unchecked-get flag-field) true?)
-      (background :red))))
+    (if (some-> params .-data (unchecked-get flag-field) true?)
+      (background :red)
+      #js {:backgroundColor ""})))
 
 (defn active-state-style
   "Colours a systemd ActiveState. \"unknown\" is set by the site when the
